@@ -8,108 +8,108 @@
 <title>ЛЁХА ARCADE</title>
 <style>
 *{box-sizing:border-box}
-:root{--bg:#0b1020;--panel:#151e32;--line:#293650;--muted:#91a0ba;--purple:#8d7cff}
-body{margin:0;background:radial-gradient(ellipse at 50% -10%,#27335b 0,#111a30 38%,#090e19 100%);color:#f4f6ff;font-family:system-ui,-apple-system,Arial;min-height:100vh;overflow-x:hidden}
-button{font:inherit;color:inherit;border:0;cursor:pointer;touch-action:manipulation}
-button:disabled{opacity:.35;cursor:not-allowed}
-.app{width:min(100%,520px);margin:auto;padding:20px 15px 40px}
+:root{--purple:#8d7cff}
+body{margin:0;background:radial-gradient(ellipse at 50% -10%,#27335b,#111a30 45%,#090e19);color:#f4f6ff;font-family:system-ui,-apple-system,Arial;min-height:100vh;overflow-x:hidden}
+button{font:inherit;color:inherit;border:0;cursor:pointer;touch-action:none}
+button:disabled{opacity:.35}
+.app{width:min(100%,520px);margin:auto;padding:12px 13px 22px}
 header{display:flex;align-items:center;justify-content:space-between}
-.logo{font-size:23px;font-weight:950;letter-spacing:1.5px}
+.logo{font-size:22px;font-weight:950;letter-spacing:1.5px}
 .logo span{color:#9688ff}
-.wallet{background:#1b2840;border:1px solid #344360;border-radius:30px;padding:8px 13px;font-weight:800;font-size:13px}
-.hero{margin:35px 0 23px}
+.wallet{background:#1b2840;border:1px solid #344360;border-radius:30px;padding:7px 12px;font-weight:800;font-size:13px}
+.hero{margin:23px 0 18px}
 .eyebrow{font-size:10px;letter-spacing:3px;color:#a89cff;font-weight:900}
-.hero h1{font-size:36px;line-height:1.05;margin:8px 0}
-.hero p{font-size:13px;color:var(--muted);line-height:1.5}
-.section-label{font-size:11px;letter-spacing:2px;color:#8e9bb3;font-weight:800;margin:23px 0 11px}
-.games{display:grid;gap:12px}
-.game-card{width:100%;display:flex;align-items:center;gap:16px;text-align:left;padding:17px;background:linear-gradient(120deg,#1b2944,#141c30);border:1px solid #2b3a56;border-radius:20px;transition:.15s}
-.game-card:active{transform:scale(.985)}
-.game-icon{width:62px;height:62px;border-radius:17px;display:grid;place-items:center;font-size:32px;flex-shrink:0}
+.hero h1{font-size:34px;line-height:1.05;margin:7px 0}
+.hero p{font-size:12px;color:#aab6cb;line-height:1.5}
+.section-label{font-size:11px;letter-spacing:2px;color:#8e9bb3;font-weight:800;margin:20px 0 10px}
+.games{display:grid;gap:9px}
+.game-card{width:100%;display:flex;align-items:center;gap:13px;text-align:left;padding:13px;background:linear-gradient(120deg,#1b2944,#141c30);border:1px solid #2b3a56;border-radius:17px}
+.game-icon{width:53px;height:53px;border-radius:15px;display:grid;place-items:center;font-size:29px;flex-shrink:0}
 .i-bus{background:linear-gradient(135deg,#5149a6,#302d69)}
 .i-snake{background:linear-gradient(135deg,#237c62,#174d42)}
 .i-tetris{background:linear-gradient(135deg,#9a5dc2,#553c85)}
 .i-bj{background:linear-gradient(135deg,#bd873e,#74502b)}
-.game-card h2{font-size:17px;margin:0 0 4px}
-.game-card p{font-size:11px;color:#9eabc3;margin:0}
-.card-arrow{margin-left:auto;color:#8392ae;font-size:24px}
-.profile{margin-top:19px;padding:17px;background:#141d30;border:1px solid #293650;border-radius:18px}
-.profile-head{display:flex;justify-content:space-between;align-items:center}
-.profile-head strong{font-size:14px}
+.game-card h2{font-size:15px;margin:0 0 3px}
+.game-card p{font-size:10px;color:#9eabc3;margin:0}
+.card-arrow{margin-left:auto;color:#8392ae;font-size:23px}
+.profile{margin-top:15px;padding:14px;background:#141d30;border:1px solid #293650;border-radius:17px}
+.profile-head{display:flex;justify-content:space-between}
+.profile-head strong{font-size:13px}
 .profile-head span{font-size:11px;color:#a99dff}
-.progress{height:7px;background:#293650;border-radius:20px;margin-top:12px;overflow:hidden}
-.progress div{height:100%;background:linear-gradient(90deg,#6e65ed,#a99aff);width:0;border-radius:20px;transition:width .3s}
-.profile-note{font-size:11px;color:#8f9db6;margin-top:8px}
+.progress{height:6px;background:#293650;border-radius:20px;margin-top:10px;overflow:hidden}
+.progress div{height:100%;background:linear-gradient(90deg,#6e65ed,#a99aff);width:0}
+.profile-note{font-size:10px;color:#8f9db6;margin-top:7px}
 .screen{display:none}
 .screen.active{display:block}
-.topline{display:flex;align-items:center;gap:12px;margin:12px 0 17px}
-.back{background:#202d46;border:1px solid #34435e;border-radius:12px;padding:9px 13px;font-size:13px}
-.game-title{font-size:20px;font-weight:900}
-.stats{display:flex;gap:8px;margin-bottom:12px}
-.stat{flex:1;background:#151f33;border:1px solid #2b3953;border-radius:13px;padding:9px 11px;min-width:0}
+.topline{display:flex;align-items:center;gap:10px;margin:9px 0 12px}
+.back{background:#202d46;border:1px solid #34435e;border-radius:11px;padding:8px 12px;font-size:12px}
+.game-title{font-size:18px;font-weight:900}
+.stats{display:flex;gap:7px;margin-bottom:9px}
+.stat{flex:1;background:#151f33;border:1px solid #2b3953;border-radius:12px;padding:7px 9px;min-width:0}
 .stat small{display:block;font-size:9px;color:#93a1ba;letter-spacing:1px}
-.stat strong{font-size:18px;font-weight:900}
-.canvas-wrap{position:relative;background:#0b1322;border:1px solid #34415b;border-radius:18px;overflow:hidden;box-shadow:0 18px 50px #0005}
+.stat strong{font-size:16px}
+.canvas-wrap{position:relative;background:#0b1322;border:1px solid #34415b;border-radius:17px;overflow:hidden}
 canvas{display:block;width:100%;height:auto;touch-action:none}
-.overlay{position:absolute;inset:0;background:#090e1bdc;display:flex;flex-direction:column;justify-content:center;align-items:center;text-align:center;padding:24px;backdrop-filter:blur(4px)}
-.overlay h2{font-size:27px;margin:0 0 8px}
-.overlay p{font-size:12px;color:#b1bdd2;line-height:1.5;margin:0 0 18px;max-width:260px}
-.primary{padding:12px 23px;background:linear-gradient(135deg,#9385ff,#6658dc);border-radius:13px;font-weight:900;box-shadow:0 7px 22px #7667ff44}
-.controls{display:grid;grid-template-columns:repeat(3,1fr);gap:9px;margin-top:12px}
-.ctrl{background:#1b2941;border:1px solid #35445f;border-radius:14px;padding:14px 5px;font-size:19px;font-weight:900;user-select:none}
-.ctrl:active{background:#574baf}
+.overlay{position:absolute;inset:0;background:#090e1bdc;display:flex;flex-direction:column;justify-content:center;align-items:center;text-align:center;padding:22px;backdrop-filter:blur(4px);z-index:5}
+.overlay h2{font-size:25px;margin:0 0 7px}
+.overlay p{font-size:12px;color:#b1bdd2;line-height:1.5;margin:0 0 16px;max-width:260px}
+.primary{padding:11px 22px;background:linear-gradient(135deg,#9385ff,#6658dc);border-radius:13px;font-weight:900}
+.hint{text-align:center;color:#8391aa;font-size:10px;margin:8px 0 12px}
+.panel{padding:13px;background:#151f33;border:1px solid #2c3a55;border-radius:15px;margin-top:10px}
+.panel h3{margin:0 0 8px;font-size:13px}
+.upgrade{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:9px 0;border-top:1px solid #293650}
+.upgrade-info strong{display:block;font-size:11px}
+.upgrade-info small{color:#93a0b7;font-size:9px}
+.buy{background:#5149a5;padding:7px 10px;border-radius:9px;font-size:10px;font-weight:800;white-space:nowrap}
+
+/* УПРАВЛЕНИЕ ПРЯМО НА ИГРОВОМ ПОЛЕ */
+.bus-controls{position:absolute;z-index:3;bottom:10px;left:10px;right:10px;display:flex;align-items:flex-end;justify-content:space-between;pointer-events:none}
+.steering-wheel{width:92px;height:92px;border-radius:50%;border:7px solid #d5d9e8;background:radial-gradient(circle,#3c4864 0 23%,#1b263b 25% 52%,#65718b 54% 60%,#222d43 62%);box-shadow:0 4px 14px #0009,inset 0 0 0 2px #ffffff55;position:relative;pointer-events:auto;touch-action:none;display:grid;place-items:center}
+.steering-wheel:before,.steering-wheel:after{content:"";position:absolute;background:#d5d9e8;border-radius:5px}
+.steering-wheel:before{width:7px;height:67px}
+.steering-wheel:after{width:67px;height:7px}
+.wheel-center{width:23px;height:23px;border-radius:50%;background:#aab5cd;border:4px solid #303d56;z-index:1}
+.wheel-label{position:absolute;top:-19px;font-size:9px;font-weight:900;letter-spacing:1px;color:#fff;text-shadow:0 2px 4px #000}
+.bus-pedals{display:flex;gap:8px;align-items:flex-end;pointer-events:auto}
+.pedal{width:55px;height:70px;border-radius:14px;background:linear-gradient(145deg,#344561,#19263c);border:1px solid #8390a9;box-shadow:0 4px 9px #0008;font-size:22px;font-weight:900;display:flex;align-items:center;justify-content:center}
+.pedal.brake{height:84px;background:linear-gradient(145deg,#a44e56,#632e3b);font-size:12px}
+.pedal:active,.pedal.down{filter:brightness(1.5);transform:scale(.96)}
+.steer-arrows{position:absolute;z-index:4;bottom:112px;left:10px;display:flex;gap:7px;pointer-events:auto}
+.steer-arrows button{width:48px;height:43px;background:#17243cdd;border:1px solid #aeb8d077;border-radius:12px;font-size:22px;font-weight:900}
+.steer-arrows button.down{background:#6255bd}
+.bus-hint{position:absolute;top:10px;left:50%;transform:translateX(-50%);background:#09101caa;padding:5px 9px;border-radius:8px;font-size:9px;color:#e3e7f2;z-index:2;white-space:nowrap;pointer-events:none}
+.controls{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:10px}
+.ctrl{background:#1b2941;border:1px solid #35445f;border-radius:13px;padding:12px 5px;font-size:18px;font-weight:900}
 .controls.two{grid-template-columns:repeat(2,1fr)}
-.hint{text-align:center;color:#8391aa;font-size:10px;margin:11px 0 15px}
-.panel{padding:15px;background:#151f33;border:1px solid #2c3a55;border-radius:16px;margin-top:12px}
-.panel h3{margin:0 0 10px;font-size:14px}
-.upgrade{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:10px 0;border-top:1px solid #293650}
-.upgrade-info strong{display:block;font-size:12px}
-.upgrade-info small{color:#93a0b7;font-size:10px}
-.buy{background:#5149a5;padding:8px 11px;border-radius:10px;font-size:11px;font-weight:800;white-space:nowrap}
-footer{text-align:center;color:#66748e;font-size:10px;margin-top:28px}
-@media(min-width:600px){.app{padding-top:30px}}
+footer{text-align:center;color:#66748e;font-size:10px;margin-top:22px}
+@media(max-height:760px){
+ .app{padding-top:7px}
+ .topline{margin:5px 0 8px}
+ .stats{margin-bottom:6px}
+ .bus-controls{bottom:7px}
+ .steering-wheel{width:78px;height:78px}
+ .steer-arrows{bottom:95px}
+ .pedal{height:58px;width:48px}
+ .pedal.brake{height:70px}
+}
 </style>
 </head>
 <body>
 <div class="app">
-<header>
- <div class="logo">ЛЁХА <span>ARCADE</span></div>
- <div class="wallet">🪙 <span id="wallet">0</span></div>
-</header>
+<header><div class="logo">ЛЁХА <span>ARCADE</span></div><div class="wallet">🪙 <span id="wallet">0</span></div></header>
 
 <div id="home">
- <div class="hero">
-  <div class="eyebrow">YOUR ARCADE WORLD</div>
-  <h1>Твоя игра.<br>Твои правила.</h1>
-  <p>Играй, зарабатывай монеты, улучшай транспорт и побивай собственные рекорды.</p>
- </div>
+ <div class="hero"><div class="eyebrow">YOUR ARCADE WORLD</div><h1>Твоя игра.<br>Твои правила.</h1><p>Играй, зарабатывай монеты, улучшай транспорт и побивай собственные рекорды.</p></div>
  <div class="section-label">ВЫБЕРИ ИГРУ</div>
  <div class="games">
-  <button class="game-card" onclick="openGame('bus')">
-   <div class="game-icon i-bus">🚌</div>
-   <div><h2>Автобус ЛЁХА</h2><p>Городская трасса · Трафик · Улучшения</p></div><div class="card-arrow">›</div>
-  </button>
-  <button class="game-card" onclick="openGame('snake')">
-   <div class="game-icon i-snake">🐍</div>
-   <div><h2>Змейка</h2><p>Классическая аркада · Рекорды</p></div><div class="card-arrow">›</div>
-  </button>
-  <button class="game-card" onclick="openGame('tetris')">
-   <div class="game-icon i-tetris">🧩</div>
-   <div><h2>Тетрис</h2><p>Собирай линии · Набирай очки</p></div><div class="card-arrow">›</div>
-  </button>
-  <button class="game-card" onclick="openGame('blackjack')">
-   <div class="game-icon i-bj">🂡</div>
-   <div><h2>21 · Blackjack</h2><p>Один на один с дилером · Карточная игра</p></div><div class="card-arrow">›</div>
-  </button>
+  <button class="game-card" onclick="openGame('bus')"><div class="game-icon i-bus">🚌</div><div><h2>Автобус ЛЁХА</h2><p>Трасса · Трафик · Улучшения</p></div><div class="card-arrow">›</div></button>
+  <button class="game-card" onclick="openGame('snake')"><div class="game-icon i-snake">🐍</div><div><h2>Змейка</h2><p>Классическая аркада · Рекорды</p></div><div class="card-arrow">›</div></button>
+  <button class="game-card" onclick="openGame('tetris')"><div class="game-icon i-tetris">🧩</div><div><h2>Тетрис</h2><p>Собирай линии · Очки</p></div><div class="card-arrow">›</div></button>
+  <button class="game-card" onclick="openGame('blackjack')"><div class="game-icon i-bj">🂡</div><div><h2>21 · Blackjack</h2><p>Один на один с дилером</p></div><div class="card-arrow">›</div></button>
  </div>
- <div class="profile">
-  <div class="profile-head"><strong>ТВОЙ ПРОГРЕСС</strong><span id="rank">НОВИЧОК</span></div>
-  <div class="progress"><div id="xpbar"></div></div>
-  <div class="profile-note" id="xptext">0 / 500 XP до следующего уровня</div>
- </div>
+ <div class="profile"><div class="profile-head"><strong>ТВОЙ ПРОГРЕСС</strong><span id="rank">НОВИЧОК</span></div><div class="progress"><div id="xpbar"></div></div><div class="profile-note" id="xptext">0 / 500 XP до следующего уровня</div></div>
 </div>
 
-<!-- АВТОБУС -->
 <section class="screen" id="bus">
  <div class="topline"><button class="back" onclick="goHome()">← Назад</button><div class="game-title">🚌 Автобус ЛЁХА</div></div>
  <div class="stats">
@@ -119,129 +119,66 @@ footer{text-align:center;color:#66748e;font-size:10px;margin-top:28px}
  </div>
  <div class="canvas-wrap">
   <canvas id="busCanvas" width="420" height="700"></canvas>
-  <div class="overlay" id="busOverlay">
-   <h2>Автобус ЛЁХА</h2>
-   <p>Вид сверху. Объезжай поток машин, собирай монеты и открывай улучшения.</p>
-   <button class="primary" onclick="startBus()">НАЧАТЬ ПОЕЗДКУ</button>
+  <div class="bus-hint">РУЛЬ СЛЕВА · ГАЗ И ТОРМОЗ СПРАВА</div>
+  <div class="steer-arrows">
+   <button id="leftArrow" onpointerdown="arrowSteer(-1,event)" onpointerup="arrowStop(event)" onpointercancel="arrowStop(event)" onpointerleave="arrowStop(event)">←</button>
+   <button id="rightArrow" onpointerdown="arrowSteer(1,event)" onpointerup="arrowStop(event)" onpointercancel="arrowStop(event)" onpointerleave="arrowStop(event)">→</button>
   </div>
- </div>
- <div class="controls">
-  <button class="ctrl" onpointerdown="setSteer(-1)" onpointerup="setSteer(0)" onpointerleave="setSteer(0)" onpointercancel="setSteer(0)">←</button>
-  <button class="ctrl" onpointerdown="bBrake=true" onpointerup="bBrake=false" onpointerleave="bBrake=false" onpointercancel="bBrake=false">▼</button>
-  <button class="ctrl" onpointerdown="setSteer(1)" onpointerup="setSteer(0)" onpointerleave="setSteer(0)" onpointercancel="setSteer(0)">→</button>
- </div>
- <p class="hint">A / D или стрелки. Тормоз — S или ↓.</p>
- <div class="panel">
-  <h3>🔧 ГАРАЖ И УЛУЧШЕНИЯ</h3>
-  <div class="upgrade"><div class="upgrade-info"><strong>Управляемость · ур. <span id="hLevel">0</span></strong><small>Автобус быстрее реагирует на повороты</small></div><button class="buy" id="hBuy" onclick="buyUpgrade('handling')">Купить</button></div>
-  <div class="upgrade"><div class="upgrade-info"><strong>Защита · ур. <span id="sLevel">0</span></strong><small>Одна авария не завершает поездку</small></div><button class="buy" id="sBuy" onclick="buyUpgrade('shield')">Купить</button></div>
-  <div class="upgrade"><div class="upgrade-info"><strong>Магнит монет · ур. <span id="mLevel">0</span></strong><small>Монеты притягиваются с большего расстояния</small></div><button class="buy" id="mBuy" onclick="buyUpgrade('magnet')">Купить</button></div>
- </div>
-</section>
-
-<!-- ЗМЕЙКА -->
-<section class="screen" id="snake">
- <div class="topline"><button class="back" onclick="goHome()">← Назад</button><div class="game-title">🐍 Змейка</div></div>
- <div class="stats">
-  <div class="stat"><small>ОЧКИ</small><strong id="snScore">0</strong></div>
-  <div class="stat"><small>РЕКОРД</small><strong id="snBest">0</strong></div>
-  <div class="stat"><small>СКОРОСТЬ</small><strong id="snSpeed">6</strong></div>
- </div>
- <div class="canvas-wrap">
-  <canvas id="snakeCanvas" width="420" height="420"></canvas>
-  <div class="overlay" id="snakeOverlay">
-   <h2>Змейка</h2><p>Собирай яблоки. Каждые пять яблок змейка становится быстрее.</p>
-   <button class="primary" onclick="startSnake()">ИГРАТЬ</button>
-  </div>
- </div>
- <div class="controls">
-  <div></div><button class="ctrl" onclick="snakeTurn(0,-1)">↑</button><div></div>
-  <button class="ctrl" onclick="snakeTurn(-1,0)">←</button>
-  <button class="ctrl" onclick="snakeTurn(0,1)">↓</button>
-  <button class="ctrl" onclick="snakeTurn(1,0)">→</button>
- </div>
- <p class="hint">Управление кнопками или свайпом по полю.</p>
-</section>
-
-<!-- ТЕТРИС -->
-<section class="screen" id="tetris">
- <div class="topline"><button class="back" onclick="goHome()">← Назад</button><div class="game-title">🧩 Тетрис</div></div>
- <div class="stats">
-  <div class="stat"><small>ОЧКИ</small><strong id="tScore">0</strong></div>
-  <div class="stat"><small>ЛИНИИ</small><strong id="tLines">0</strong></div>
-  <div class="stat"><small>РЕКОРД</small><strong id="tBest">0</strong></div>
- </div>
- <div class="canvas-wrap" style="max-width:360px;margin:auto">
-  <canvas id="tetrisCanvas" width="300" height="600"></canvas>
-  <div class="overlay" id="tetrisOverlay">
-   <h2>Тетрис</h2><p>Собирай горизонтальные линии. Чем дольше играешь, тем быстрее падают фигуры.</p>
-   <button class="primary" onclick="startTetris()">ИГРАТЬ</button>
-  </div>
- </div>
- <div class="controls">
-  <button class="ctrl" onclick="tMove(-1)">←</button>
-  <button class="ctrl" onclick="tRotate()">↻</button>
-  <button class="ctrl" onclick="tMove(1)">→</button>
- </div>
- <div class="controls two">
-  <button class="ctrl" onclick="tDrop()">▼ СБРОС</button>
-  <button class="ctrl" onclick="tSoftDrop()">↓ ВНИЗ</button>
- </div>
- <p class="hint">Компьютер: стрелки, пробел — мгновенное падение.</p>
-</section>
-
-<!-- BLACKJACK -->
-<section class="screen" id="blackjack">
- <div class="topline"><button class="back" onclick="goHome()">← Назад</button><div class="game-title">🂡 Blackjack 21</div></div>
- <div class="stats">
-  <div class="stat"><small>БАЛАНС</small><strong id="bjBalance">0</strong></div>
-  <div class="stat"><small>СТАВКА</small><strong id="bjBet">50</strong></div>
-  <div class="stat"><small>ПОБЕДЫ</small><strong id="bjWins">0</strong></div>
- </div>
- <div class="panel" style="margin-bottom:12px">
-  <div style="display:flex;justify-content:space-between;align-items:center">
-   <strong>СТАВКА</strong>
-   <div style="display:flex;gap:7px">
-    <button class="buy" onclick="bjChangeBet(-25)">−25</button>
-    <button class="buy" onclick="bjChangeBet(25)">+25</button>
+  <div class="bus-controls">
+   <div class="steering-wheel" id="wheel" aria-label="Руль"><span class="wheel-label">РУЛЬ</span><div class="wheel-center"></div></div>
+   <div class="bus-pedals">
+    <button class="pedal" id="gasBtn">▲</button>
+    <button class="pedal brake" id="brakeBtn">ТОРМОЗ</button>
    </div>
   </div>
+  <div class="overlay" id="busOverlay"><h2>Автобус ЛЁХА</h2><p>Крути руль пальцем или используй стрелки. Нажимай газ, чтобы ехать, и тормоз, чтобы замедлиться.</p><button class="primary" onclick="startBus()">НАЧАТЬ ПОЕЗДКУ</button></div>
  </div>
- <div class="canvas-wrap" style="background:radial-gradient(ellipse,#176747,#0b382d);padding:17px;min-height:390px">
-  <div style="text-align:center;color:#e4d8a8;font-size:12px;letter-spacing:2px">ДИЛЕР</div>
-  <div id="bjDealer" style="display:flex;justify-content:center;gap:7px;min-height:105px;align-items:center;flex-wrap:wrap;margin:10px 0"></div>
-  <div style="text-align:center;color:#fff;font-size:13px">Очки дилера: <strong id="bjDealerScore">?</strong></div>
-  <div style="height:1px;background:#ffffff30;margin:19px 0"></div>
-  <div style="text-align:center;color:#e4d8a8;font-size:12px;letter-spacing:2px">ТВОИ КАРТЫ</div>
-  <div id="bjPlayer" style="display:flex;justify-content:center;gap:7px;min-height:105px;align-items:center;flex-wrap:wrap;margin:10px 0"></div>
-  <div style="text-align:center;color:#fff;font-size:13px">Твои очки: <strong id="bjPlayerScore">0</strong></div>
-  <div id="bjMessage" style="text-align:center;font-weight:900;font-size:19px;margin-top:18px;min-height:28px;color:#ffe7a4">Готов к игре?</div>
+ <p class="hint">Руль и педали работают прямо на игровом поле.</p>
+ <div class="panel"><h3>🔧 ГАРАЖ И УЛУЧШЕНИЯ</h3>
+  <div class="upgrade"><div class="upgrade-info"><strong>Управляемость · ур. <span id="hLevel">0</span></strong><small>Более отзывчивый руль</small></div><button class="buy" id="hBuy" onclick="buyUpgrade('handling')">Купить</button></div>
+  <div class="upgrade"><div class="upgrade-info"><strong>Защита · ур. <span id="sLevel">0</span></strong><small>Одна авария не завершает поездку</small></div><button class="buy" id="sBuy" onclick="buyUpgrade('shield')">Купить</button></div>
+  <div class="upgrade"><div class="upgrade-info"><strong>Магнит монет · ур. <span id="mLevel">0</span></strong><small>Притягивает монеты</small></div><button class="buy" id="mBuy" onclick="buyUpgrade('magnet')">Купить</button></div>
  </div>
- <div class="controls">
-  <button class="ctrl" onclick="bjHit()">ЕЩЁ КАРТУ</button>
-  <button class="ctrl" onclick="bjStand()">ХВАТИТ</button>
-  <button class="ctrl" onclick="bjDouble()">×2</button>
- </div>
- <button class="primary" style="width:100%;margin-top:12px" id="bjStart" onclick="bjStart()">НАЧАТЬ РАЗДАЧУ</button>
- <p class="hint">Классический Blackjack · Только против дилера · Виртуальные монеты</p>
 </section>
 
+<section class="screen" id="snake">
+ <div class="topline"><button class="back" onclick="goHome()">← Назад</button><div class="game-title">🐍 Змейка</div></div>
+ <div class="stats"><div class="stat"><small>ОЧКИ</small><strong id="snScore">0</strong></div><div class="stat"><small>РЕКОРД</small><strong id="snBest">0</strong></div><div class="stat"><small>СКОРОСТЬ</small><strong id="snSpeed">6</strong></div></div>
+ <div class="canvas-wrap"><canvas id="snakeCanvas" width="420" height="420"></canvas><div class="overlay" id="snakeOverlay"><h2>Змейка</h2><p>Собирай яблоки. Каждые пять яблок змейка становится быстрее.</p><button class="primary" onclick="startSnake()">ИГРАТЬ</button></div></div>
+ <div class="controls"><div></div><button class="ctrl" onclick="snakeTurn(0,-1)">↑</button><div></div><button class="ctrl" onclick="snakeTurn(-1,0)">←</button><button class="ctrl" onclick="snakeTurn(0,1)">↓</button><button class="ctrl" onclick="snakeTurn(1,0)">→</button></div>
+ <p class="hint">Управление кнопками или свайпом.</p>
+</section>
+
+<section class="screen" id="tetris">
+ <div class="topline"><button class="back" onclick="goHome()">← Назад</button><div class="game-title">🧩 Тетрис</div></div>
+ <div class="stats"><div class="stat"><small>ОЧКИ</small><strong id="tScore">0</strong></div><div class="stat"><small>ЛИНИИ</small><strong id="tLines">0</strong></div><div class="stat"><small>РЕКОРД</small><strong id="tBest">0</strong></div></div>
+ <div class="canvas-wrap" style="max-width:360px;margin:auto"><canvas id="tetrisCanvas" width="300" height="600"></canvas><div class="overlay" id="tetrisOverlay"><h2>Тетрис</h2><p>Собирай горизонтальные линии. Скорость постепенно увеличивается.</p><button class="primary" onclick="startTetris()">ИГРАТЬ</button></div></div>
+ <div class="controls"><button class="ctrl" onclick="tMove(-1)">←</button><button class="ctrl" onclick="tRotate()">↻</button><button class="ctrl" onclick="tMove(1)">→</button></div>
+ <div class="controls two"><button class="ctrl" onclick="tDrop()">▼ СБРОС</button><button class="ctrl" onclick="tSoftDrop()">↓ ВНИЗ</button></div>
+</section>
+
+<section class="screen" id="blackjack">
+ <div class="topline"><button class="back" onclick="goHome()">← Назад</button><div class="game-title">🂡 Blackjack 21</div></div>
+ <div class="stats"><div class="stat"><small>БАЛАНС</small><strong id="bjBalance">0</strong></div><div class="stat"><small>СТАВКА</small><strong id="bjBet">50</strong></div><div class="stat"><small>ПОБЕДЫ</small><strong id="bjWins">0</strong></div></div>
+ <div class="panel"><div style="display:flex;justify-content:space-between;align-items:center"><strong>СТАВКА</strong><div style="display:flex;gap:7px"><button class="buy" onclick="bjChangeBet(-25)">−25</button><button class="buy" onclick="bjChangeBet(25)">+25</button></div></div></div>
+ <div class="canvas-wrap" style="background:radial-gradient(ellipse,#176747,#0b382d);padding:16px;min-height:370px;margin-top:10px">
+  <div style="text-align:center;color:#e4d8a8;font-size:12px">ДИЛЕР</div><div id="bjDealer" style="display:flex;justify-content:center;gap:6px;min-height:100px;align-items:center;flex-wrap:wrap;margin:8px 0"></div><div style="text-align:center">Очки дилера: <strong id="bjDealerScore">?</strong></div>
+  <div style="height:1px;background:#ffffff30;margin:16px 0"></div>
+  <div style="text-align:center;color:#e4d8a8;font-size:12px">ТВОИ КАРТЫ</div><div id="bjPlayer" style="display:flex;justify-content:center;gap:6px;min-height:100px;align-items:center;flex-wrap:wrap;margin:8px 0"></div><div style="text-align:center">Твои очки: <strong id="bjPlayerScore">0</strong></div>
+  <div id="bjMessage" style="text-align:center;font-weight:900;font-size:18px;margin-top:15px;min-height:27px;color:#ffe7a4">Готов к игре?</div>
+ </div>
+ <div class="controls"><button class="ctrl" onclick="bjHit()">ЕЩЁ КАРТУ</button><button class="ctrl" onclick="bjStand()">ХВАТИТ</button><button class="ctrl" onclick="bjDouble()">×2</button></div>
+ <button class="primary" style="width:100%;margin-top:10px" id="bjStart" onclick="bjStart()">НАЧАТЬ РАЗДАЧУ</button>
+ <p class="hint">Классический Blackjack · Только против дилера · Виртуальные монеты</p>
+</section>
 <footer>ЛЁХА ARCADE · 2D GAME COLLECTION</footer>
 </div>
 
 <script>
 const $=id=>document.getElementById(id);
-
-/* СОХРАНЕНИЯ */
 let save={coins:500,xp:0,handling:0,shield:0,magnet:0,busBest:0,snakeBest:0,tetrisBest:0};
-try{
- const old=JSON.parse(localStorage.getItem('lehaArcadeSave')||'{}');
- Object.assign(save,old);
-}catch(e){}
-function persist(){
- try{localStorage.setItem('lehaArcadeSave',JSON.stringify(save))}catch(e){}
- updateProfile();
-}
+try{Object.assign(save,JSON.parse(localStorage.getItem('lehaArcadeSave')||'{}'))}catch(e){}
+function persist(){try{localStorage.setItem('lehaArcadeSave',JSON.stringify(save))}catch(e){}updateProfile()}
 function addCoins(n){save.coins+=n;persist()}
 function addXP(n){save.xp+=n;persist()}
 function updateProfile(){
@@ -268,192 +205,152 @@ function goHome(){
 function buyUpgrade(type){
  let level=save[type],cost=[100,250,450,700,1000][level]||1500;
  if(save.coins<cost||level>=5)return;
- save.coins-=cost;save[type]++;
- persist();updateGarage();
+ save.coins-=cost;save[type]++;persist();updateGarage();
 }
 function updateGarage(){
  [['handling','hLevel','hBuy'],['shield','sLevel','sBuy'],['magnet','mLevel','mBuy']].forEach(([key,l,b])=>{
   let level=save[key],cost=[100,250,450,700,1000][level]||1500;
-  $(l).textContent=level;
-  $(b).textContent=level>=5?'МАКС':cost+' 🪙';
-  $(b).disabled=level>=5||save.coins<cost;
+  $(l).textContent=level;$(b).textContent=level>=5?'МАКС':cost+' 🪙';$(b).disabled=level>=5||save.coins<cost;
  });
 }
 updateProfile();
 
-/* АВТОБУС */
-const bc=$('busCanvas'),bx=bc.getContext('2d');
-const BW=420,BH=700;
+/* АВТОБУС И УПРАВЛЕНИЕ */
+const bc=$('busCanvas'),bx=bc.getContext('2d'),BW=420,BH=700;
 const ROAD={x:44,w:332,lanes:4};
 const laneX=i=>ROAD.x+ROAD.w*(i+.5)/ROAD.lanes;
 let bRunning=false,bX=laneX(1),bSpeed=0,bDist=0,bEarned=0;
-let bTraffic=[],bPickups=[],bParticles=[],bSpawn=0,bRoadOffset=0,bSteer=0,bBrake=false,bShieldUsed=false;
-let bLast=0,bLevel=1;
+let bTraffic=[],bPickups=[],bParticles=[],bSpawn=0,bRoadOffset=0,bSteer=0,bBrake=false,bGas=false,bShieldUsed=false,bLast=0,bLevel=1;
+let wheelPointer=null,wheelAngle=0,wheelStartAngle=0,wheelStartX=0;
 const carColors=['#ed6a72','#56a8d8','#e8b85b','#64bd92','#a68be5','#e7e9ef'];
 function rounded(c,x,y,w,h,r){c.beginPath();c.roundRect(x,y,w,h,r)}
 function drawVehicle(c,x,y,w,h,color,player=false){
  c.save();c.translate(x,y);
  c.fillStyle='#0006';rounded(c,-w*.46+3,-h*.46+5,w*.92,h*.92,w*.19);c.fill();
- c.fillStyle='#11151c';
- let wx=w*.49,wy=h*.29,ww=w*.12,wh=h*.23;
- for(let side of [-1,1])for(let end of [-1,1]){
-  rounded(c,side*wx-ww/2,end*wy-wh/2,ww,wh,2);c.fill();
- }
+ c.fillStyle='#11151c';let wx=w*.49,wy=h*.29,ww=w*.12,wh=h*.23;
+ for(let side of [-1,1])for(let end of [-1,1]){rounded(c,side*wx-ww/2,end*wy-wh/2,ww,wh,2);c.fill()}
  rounded(c,-w/2,-h/2,w,h,w*.2);c.fillStyle=color;c.fill();
  c.fillStyle='#ffffff25';rounded(c,-w*.39,-h*.43,w*.78,h*.13,w*.08);c.fill();
- c.fillStyle=player?'#b9ecf4':'#a9d8e6';
- rounded(c,-w*.35,-h*.34,w*.7,h*.2,w*.07);c.fill();
+ c.fillStyle='#a9d8e6';rounded(c,-w*.35,-h*.34,w*.7,h*.2,w*.07);c.fill();
  c.fillStyle='#243b50';rounded(c,-w*.34,h*.17,w*.68,h*.15,w*.06);c.fill();
- c.fillStyle='#ffffff15';rounded(c,-w*.31,-h*.07,w*.62,h*.19,w*.04);c.fill();
  c.fillStyle='#fff0ad';rounded(c,-w*.36,-h*.48,w*.2,h*.045,2);c.fill();rounded(c,w*.16,-h*.48,w*.2,h*.045,2);c.fill();
  c.fillStyle='#f45e66';c.fillRect(-w*.35,h*.43,w*.18,h*.035);c.fillRect(w*.17,h*.43,w*.18,h*.035);
- if(player){
-  c.fillStyle='#182a3a';c.font='bold '+Math.max(8,w*.17)+'px Arial';c.textAlign='center';c.fillText('ЛЁХА',0,h*.09);
- }
+ if(player){c.fillStyle='#182a3a';c.font='bold 9px Arial';c.textAlign='center';c.fillText('ЛЁХА',0,h*.09)}
  c.restore();
 }
 function drawBus(){
  bx.fillStyle='#315f46';bx.fillRect(0,0,BW,BH);
- for(let y=-50;y<BH;y+=48){
-  let yy=(y+bRoadOffset*.65)%48;
-  bx.fillStyle='#ffffff08';bx.fillRect(0,yy,BW,2);
- }
  bx.fillStyle='#b9b8a4';bx.fillRect(ROAD.x-9,0,9,BH);bx.fillRect(ROAD.x+ROAD.w,0,9,BH);
  bx.fillStyle='#303744';bx.fillRect(ROAD.x,0,ROAD.w,BH);
  bx.fillStyle='#e7e0c8';bx.fillRect(ROAD.x+3,0,3,BH);bx.fillRect(ROAD.x+ROAD.w-6,0,3,BH);
- for(let i=1;i<ROAD.lanes;i++){
-  let x=ROAD.x+ROAD.w*i/ROAD.lanes;
-  for(let y=-65;y<BH;y+=88){
-   let yy=(y+bRoadOffset)%88;
-   bx.fillStyle='#e8e2d2';bx.fillRect(x-1.5,yy,3,44);
-  }
- }
- for(let i=0;i<11;i++){
-  let y=((i*92+bRoadOffset*.8)%(BH+100))-50;
-  for(let side of [-1,1]){
-   let x=side<0?22:398;
-   bx.fillStyle='#172c24';bx.beginPath();bx.arc(x+2,y+4,15,0,7);bx.fill();
-   bx.fillStyle=i%2?'#4b9865':'#3e8658';bx.beginPath();bx.arc(x,y,14,0,7);bx.fill();
-   bx.fillStyle='#70b17a';bx.beginPath();bx.arc(x-4,y-5,6,0,7);bx.fill();
-   bx.fillStyle='#d9d3b1';bx.fillRect(x-2,y+12,4,9);
-  }
- }
- for(let o of bTraffic)drawVehicle(bx,o.x,o.y,42,80,o.color,false);
- for(let o of bPickups){
-  bx.save();bx.translate(o.x,o.y);bx.shadowColor='#ffd15a';bx.shadowBlur=12;
-  bx.fillStyle='#ffc94f';bx.beginPath();bx.arc(0,0,9,0,7);bx.fill();
-  bx.shadowBlur=0;bx.strokeStyle='#fff1a7';bx.lineWidth=2;bx.stroke();
-  bx.fillStyle='#98651a';bx.font='bold 11px Arial';bx.textAlign='center';bx.fillText('₽',0,4);bx.restore();
- }
- for(let p of bParticles){bx.globalAlpha=Math.max(0,p.life);bx.fillStyle=p.color;bx.beginPath();bx.arc(p.x,p.y,p.size,0,7);bx.fill()}
- bx.globalAlpha=1;
+ for(let i=1;i<ROAD.lanes;i++){let x=ROAD.x+ROAD.w*i/ROAD.lanes;for(let y=-65;y<BH;y+=88){let yy=(y+bRoadOffset)%88;bx.fillStyle='#e8e2d2';bx.fillRect(x-1.5,yy,3,44)}}
+ for(let i=0;i<11;i++){let y=((i*92+bRoadOffset*.65)%(BH+100))-50;for(let side of [-1,1]){
+  let x=side<0?22:398;bx.fillStyle='#172c24';bx.beginPath();bx.arc(x+2,y+4,15,0,7);bx.fill();
+  bx.fillStyle=i%2?'#4b9865':'#3e8658';bx.beginPath();bx.arc(x,y,14,0,7);bx.fill();
+  bx.fillStyle='#70b17a';bx.beginPath();bx.arc(x-4,y-5,6,0,7);bx.fill();
+  bx.fillStyle='#d9d3b1';bx.fillRect(x-2,y+12,4,9);
+ }}
+ bTraffic.forEach(o=>drawVehicle(bx,o.x,o.y,42,80,o.color));
+ for(let o of bPickups){bx.save();bx.translate(o.x,o.y);bx.shadowColor='#ffd15a';bx.shadowBlur=12;bx.fillStyle='#ffc94f';bx.beginPath();bx.arc(0,0,9,0,7);bx.fill();bx.shadowBlur=0;bx.strokeStyle='#fff1a7';bx.lineWidth=2;bx.stroke();bx.fillStyle='#98651a';bx.font='bold 11px Arial';bx.textAlign='center';bx.fillText('₽',0,4);bx.restore()}
+ for(let p of bParticles){bx.globalAlpha=Math.max(0,p.life);bx.fillStyle=p.color;bx.beginPath();bx.arc(p.x,p.y,p.size,0,7);bx.fill()}bx.globalAlpha=1;
  drawVehicle(bx,bX,565,53,102,'#625bd0',true);
- bx.fillStyle='#0008';rounded(bx,10,10,100,30,9);bx.fill();
- bx.fillStyle='#fff';bx.font='bold 12px Arial';bx.textAlign='left';bx.fillText('УРОВЕНЬ '+bLevel,20,30);
+ bx.fillStyle='#0008';rounded(bx,10,10,100,30,9);bx.fill();bx.fillStyle='#fff';bx.font='bold 12px Arial';bx.fillText('УРОВЕНЬ '+bLevel,20,30);
 }
 function startBus(){
  bTraffic=[];bPickups=[];bParticles=[];bX=laneX(1);bSpeed=0;bDist=0;bEarned=0;bSpawn=0;bRoadOffset=0;bShieldUsed=false;
  bRunning=true;$('busOverlay').style.display='none';bLast=performance.now();requestAnimationFrame(busLoop);
 }
-function stopBus(){bRunning=false;bSteer=0;bBrake=false}
+function stopBus(){bRunning=false;bSteer=0;bBrake=false;bGas=false}
 function busCrash(){
- if(save.shield>0&&!bShieldUsed){
-  bShieldUsed=true;
-  bParticles.push(...Array.from({length:20},()=>({x:bX,y:565,life:1,size:3+Math.random()*4,color:'#8dceff'})));
-  return;
- }
- bRunning=false;
- save.busBest=Math.max(save.busBest,Math.floor(bDist));persist();
+ if(save.shield>0&&!bShieldUsed){bShieldUsed=true;bParticles.push(...Array.from({length:20},()=>({x:bX,y:565,life:1,size:3+Math.random()*4,color:'#8dceff'})));return}
+ bRunning=false;save.busBest=Math.max(save.busBest,Math.floor(bDist));persist();
  $('busOverlay').innerHTML='<h2>Поездка окончена</h2><p>Дистанция: '+Math.floor(bDist)+' м<br>Заработано монет: '+bEarned+'<br>Рекорд: '+save.busBest+' м</p><button class="primary" onclick="startBus()">ЕЩЁ РАЗ</button>';
  $('busOverlay').style.display='flex';
 }
 function busLoop(t){
  if(!bRunning)return;
  let dt=Math.min((t-bLast)/16.67,2);bLast=t;
- let difficulty=1+Math.min(bDist/3500,.8);
- let target=bBrake?2.1:4.2*difficulty;
+ let target=bBrake?1.5:bGas?5.2:3.3;
+ if(!bGas&&!bBrake)target=3.3;
  bSpeed+=(target-bSpeed)*.035*dt;
- bX+=bSteer*(2.6+save.handling*.45)*dt;
+ bX+=bSteer*(2.8+save.handling*.45)*dt;
  bX=Math.max(ROAD.x+34,Math.min(ROAD.x+ROAD.w-34,bX));
  let move=bSpeed*dt;bDist+=move*.13;bRoadOffset=(bRoadOffset+move*2.1)%88;
  bSpawn+=dt;bLevel=Math.floor(bDist/700)+1;
  if(bSpawn>Math.max(28,66-(bLevel-1)*3)){
   bSpawn=0;let lane=Math.floor(Math.random()*4);
-  if(!bTraffic.some(o=>o.lane===lane&&o.y<145)){
-   bTraffic.push({lane,x:laneX(lane),y:-100,color:carColors[Math.floor(Math.random()*carColors.length)],speed:.55+Math.random()*.55,passed:false});
-  }
+  if(!bTraffic.some(o=>o.lane===lane&&o.y<145))bTraffic.push({lane,x:laneX(lane),y:-100,color:carColors[Math.floor(Math.random()*carColors.length)],speed:.55+Math.random()*.55,passed:false});
   if(Math.random()<.78)bPickups.push({x:laneX(Math.floor(Math.random()*4)),y:-35,got:false});
  }
  for(let o of bTraffic){
   o.y+=(1.7+o.speed+bSpeed*.18)*dt;
   if(!o.passed&&o.y>620){o.passed=true;addCoins(2);bEarned+=2;addXP(2)}
-  if(Math.abs(o.x-bX)<39&&Math.abs(o.y-565)<79&&!o.hit){
-   o.hit=true;busCrash();if(!bRunning)break;
-  }
+  if(Math.abs(o.x-bX)<39&&Math.abs(o.y-565)<79&&!o.hit){o.hit=true;busCrash();if(!bRunning)break}
  }
  bTraffic=bTraffic.filter(o=>o.y<790);
- for(let o of bPickups){
-  o.y+=(2.3+bSpeed*.2)*dt;
-  let reach=save.magnet*13;
-  if(Math.abs(o.x-bX)<23+reach&&Math.abs(o.y-565)<38+reach){
-   o.got=true;addCoins(5);bEarned+=5;addXP(3);
-  }
- }
+ for(let o of bPickups){o.y+=(2.3+bSpeed*.2)*dt;let reach=save.magnet*13;if(Math.abs(o.x-bX)<23+reach&&Math.abs(o.y-565)<38+reach){o.got=true;addCoins(5);bEarned+=5;addXP(3)}}
  bPickups=bPickups.filter(o=>o.y<740&&!o.got);
- for(let p of bParticles){p.life-=.025*dt;p.y+=1.2*dt}
- bParticles=bParticles.filter(p=>p.life>0);
- $('bSpeed').textContent=Math.round(bSpeed*12);
- $('bDist').textContent=Math.floor(bDist);
- $('bCoins').textContent=bEarned;
+ for(let p of bParticles){p.life-=.025*dt;p.y+=1.2*dt}bParticles=bParticles.filter(p=>p.life>0);
+ $('bSpeed').textContent=Math.round(bSpeed*12);$('bDist').textContent=Math.floor(bDist);$('bCoins').textContent=bEarned;
  drawBus();if(bRunning)requestAnimationFrame(busLoop);
 }
+
+/* СТРЕЛКИ И РУЛЬ */
+function setSteer(v){bSteer=v;wheelAngle=v*35;updateWheel()}
+function updateWheel(){$('wheel').style.transform='rotate('+wheelAngle+'deg)'}
+function arrowSteer(v,e){e.preventDefault();bSteer=v;wheelAngle=v*35;updateWheel();$('leftArrow').classList.toggle('down',v===-1);$('rightArrow').classList.toggle('down',v===1)}
+function arrowStop(e){if(e)e.preventDefault();bSteer=0;wheelAngle=0;updateWheel();$('leftArrow').classList.remove('down');$('rightArrow').classList.remove('down')}
+const wheel=$('wheel');
+wheel.addEventListener('pointerdown',e=>{
+ e.preventDefault();wheelPointer=e.pointerId;wheel.setPointerCapture(e.pointerId);
+ wheelStartX=e.clientX;wheelStartAngle=wheelAngle;
+});
+wheel.addEventListener('pointermove',e=>{
+ if(wheelPointer!==e.pointerId)return;
+ e.preventDefault();
+ let delta=e.clientX-wheelStartX;
+ wheelAngle=Math.max(-120,Math.min(120,wheelStartAngle+delta*1.7));
+ bSteer=Math.max(-1,Math.min(1,wheelAngle/65));
+ updateWheel();
+});
+function releaseWheel(e){
+ if(wheelPointer!==e.pointerId)return;
+ wheelPointer=null;bSteer=0;wheelAngle=0;updateWheel();
+}
+wheel.addEventListener('pointerup',releaseWheel);
+wheel.addEventListener('pointercancel',releaseWheel);
+function holdButton(id,down,up){
+ const el=$(id);
+ el.addEventListener('pointerdown',e=>{e.preventDefault();el.setPointerCapture(e.pointerId);down();el.classList.add('down')});
+ const release=e=>{if(e)e.preventDefault();up();el.classList.remove('down')};
+ el.addEventListener('pointerup',release);el.addEventListener('pointercancel',release);el.addEventListener('lostpointercapture',release);
+}
+holdButton('gasBtn',()=>bGas=true,()=>bGas=false);
+holdButton('brakeBtn',()=>bBrake=true,()=>bBrake=false);
 
 /* ЗМЕЙКА */
 const sc=$('snakeCanvas'),sx=sc.getContext('2d'),SN=21;
 let snake=[],food={x:10,y:10},dir={x:1,y:0},nextDir={x:1,y:0},snakeRunning=false,snScore=0,snLast=0;
 $('snBest').textContent=save.snakeBest;
-function snakeInit(){
- snake=[{x:8,y:10},{x:7,y:10},{x:6,y:10}];
- dir={x:1,y:0};nextDir={x:1,y:0};snScore=0;placeFood();
-}
-function placeFood(){
- do{food={x:Math.floor(Math.random()*SN),y:Math.floor(Math.random()*SN)}}
- while(snake.some(p=>p.x===food.x&&p.y===food.y));
-}
+function snakeInit(){snake=[{x:8,y:10},{x:7,y:10},{x:6,y:10}];dir={x:1,y:0};nextDir={x:1,y:0};snScore=0;placeFood()}
+function placeFood(){do{food={x:Math.floor(Math.random()*SN),y:Math.floor(Math.random()*SN)}}while(snake.some(p=>p.x===food.x&&p.y===food.y))}
 function drawSnake(){
  let s=20;sx.fillStyle='#0d1925';sx.fillRect(0,0,420,420);
- for(let y=0;y<SN;y++)for(let x=0;x<SN;x++){
-  sx.fillStyle=(x+y)%2?'#142b35':'#172f3a';sx.fillRect(x*s,y*s,s-1,s-1);
- }
- sx.save();sx.shadowColor='#ff667d';sx.shadowBlur=12;sx.fillStyle='#ff647d';
- sx.beginPath();sx.arc((food.x+.5)*s,(food.y+.5)*s,7,0,7);sx.fill();sx.restore();
- snake.forEach((p,i)=>{
-  let x=p.x*s,y=p.y*s;sx.fillStyle=i===0?'#9cf2bd':'#40c68d';
-  sx.beginPath();sx.roundRect(x+1,y+1,s-2,s-2,5);sx.fill();
-  if(i===0){
-   sx.fillStyle='#163a31';
-   if(dir.x===0){sx.fillRect(x+5,y+(dir.y===1?14:5),3,3);sx.fillRect(x+13,y+(dir.y===1?14:5),3,3)}
-   else{sx.fillRect(x+(dir.x===1?14:5),y+5,3,3);sx.fillRect(x+(dir.x===1?14:5),y+13,3,3)}
-  }
- });
+ for(let y=0;y<SN;y++)for(let x=0;x<SN;x++){sx.fillStyle=(x+y)%2?'#142b35':'#172f3a';sx.fillRect(x*s,y*s,s-1,s-1)}
+ sx.save();sx.shadowColor='#ff667d';sx.shadowBlur=12;sx.fillStyle='#ff647d';sx.beginPath();sx.arc((food.x+.5)*s,(food.y+.5)*s,7,0,7);sx.fill();sx.restore();
+ snake.forEach((p,i)=>{let x=p.x*s,y=p.y*s;sx.fillStyle=i===0?'#9cf2bd':'#40c68d';sx.beginPath();sx.roundRect(x+1,y+1,s-2,s-2,5);sx.fill()});
 }
-function startSnake(){
- snakeInit();snakeRunning=true;$('snakeOverlay').style.display='none';snScore=0;
- $('snScore').textContent=0;snLast=performance.now();drawSnake();requestAnimationFrame(snakeLoop);
-}
+function startSnake(){snakeInit();snakeRunning=true;$('snakeOverlay').style.display='none';snScore=0;$('snScore').textContent=0;snLast=performance.now();drawSnake();requestAnimationFrame(snakeLoop)}
 function snakeTurn(x,y){if(x!==-dir.x||y!==-dir.y)nextDir={x,y}}
 function snakeEnd(){
- snakeRunning=false;save.snakeBest=Math.max(save.snakeBest,snScore);
- addXP(Math.floor(snScore/2));persist();$('snBest').textContent=save.snakeBest;
- $('snakeOverlay').innerHTML='<h2>Игра окончена</h2><p>Счёт: '+snScore+'<br>Рекорд: '+save.snakeBest+'</p><button class="primary" onclick="startSnake()">ЕЩЁ РАЗ</button>';
- $('snakeOverlay').style.display='flex';
+ snakeRunning=false;save.snakeBest=Math.max(save.snakeBest,snScore);addXP(Math.floor(snScore/2));persist();$('snBest').textContent=save.snakeBest;
+ $('snakeOverlay').innerHTML='<h2>Игра окончена</h2><p>Счёт: '+snScore+'<br>Рекорд: '+save.snakeBest+'</p><button class="primary" onclick="startSnake()">ЕЩЁ РАЗ</button>';$('snakeOverlay').style.display='flex';
 }
 function snakeLoop(t){
  if(!snakeRunning)return;
  let interval=Math.max(75,165-Math.floor(snScore/5)*7);
  if(t-snLast>=interval){
-  snLast=t;dir=nextDir;
-  let head={x:snake[0].x+dir.x,y:snake[0].y+dir.y};
+  snLast=t;dir=nextDir;let head={x:snake[0].x+dir.x,y:snake[0].y+dir.y};
   if(head.x<0||head.x>=SN||head.y<0||head.y>=SN||snake.some(p=>p.x===head.x&&p.y===head.y)){snakeEnd();return}
   snake.unshift(head);
   if(head.x===food.x&&head.y===food.y){snScore+=10;placeFood();addCoins(1);addXP(1)}else snake.pop();
@@ -466,186 +363,79 @@ function snakeLoop(t){
 snakeInit();drawSnake();
 let swipeStart=null;
 sc.addEventListener('touchstart',e=>{swipeStart={x:e.touches[0].clientX,y:e.touches[0].clientY}},{passive:true});
-sc.addEventListener('touchend',e=>{
- if(!swipeStart)return;
- let dx=e.changedTouches[0].clientX-swipeStart.x,dy=e.changedTouches[0].clientY-swipeStart.y;
- if(Math.max(Math.abs(dx),Math.abs(dy))>12){
-  if(Math.abs(dx)>Math.abs(dy))snakeTurn(dx>0?1:-1,0);
-  else snakeTurn(0,dy>0?1:-1);
- }
- swipeStart=null;
-},{passive:true});
+sc.addEventListener('touchend',e=>{if(!swipeStart)return;let dx=e.changedTouches[0].clientX-swipeStart.x,dy=e.changedTouches[0].clientY-swipeStart.y;if(Math.max(Math.abs(dx),Math.abs(dy))>12){if(Math.abs(dx)>Math.abs(dy))snakeTurn(dx>0?1:-1,0);else snakeTurn(0,dy>0?1:-1)}swipeStart=null},{passive:true});
 
 /* ТЕТРИС */
-const tc=$('tetrisCanvas'),tx=tc.getContext('2d');
-const CW=10,CH=20,CELL=30;
+const tc=$('tetrisCanvas'),tx=tc.getContext('2d'),CW=10,CH=20,CELL=30;
 const SHAPES=[[[1,1,1,1]],[[1,1],[1,1]],[[0,1,0],[1,1,1]],[[1,0,0],[1,1,1]],[[0,0,1],[1,1,1]],[[1,1,0],[0,1,1]],[[0,1,1],[1,1,0]]];
 const COLORS=['#55d8ed','#f5d365','#b38bff','#ff9d70','#609fff','#6de0a5','#f47d9b'];
 let board=[],piece=null,tRunning=false,tScore=0,tLines=0,tLast=0,tTimer=0;
 $('tBest').textContent=save.tetrisBest;
 function emptyBoard(){return Array.from({length:CH},()=>Array(CW).fill(0))}
-function collide(x,y,shape){
- for(let r=0;r<shape.length;r++)for(let c=0;c<shape[r].length;c++)if(shape[r][c]){
-  let xx=x+c,yy=y+r;if(xx<0||xx>=CW||yy>=CH||(yy>=0&&board[yy][xx]))return true;
- }return false;
-}
-function newPiece(){
- let id=Math.floor(Math.random()*SHAPES.length);
- piece={shape:SHAPES[id].map(r=>r.slice()),x:3,y:0,color:COLORS[id]};
- if(collide(piece.x,piece.y,piece.shape))tEnd();
-}
+function collide(x,y,shape){for(let r=0;r<shape.length;r++)for(let c=0;c<shape[r].length;c++)if(shape[r][c]){let xx=x+c,yy=y+r;if(xx<0||xx>=CW||yy>=CH||(yy>=0&&board[yy][xx]))return true}return false}
+function newPiece(){let id=Math.floor(Math.random()*SHAPES.length);piece={shape:SHAPES[id].map(r=>r.slice()),x:3,y:0,color:COLORS[id]};if(collide(piece.x,piece.y,piece.shape))tEnd()}
 function drawTetris(){
  tx.fillStyle='#0c1525';tx.fillRect(0,0,300,600);
- for(let y=0;y<CH;y++)for(let x=0;x<CW;x++){
-  if(board[y][x])tBlock(x,y,board[y][x]);
-  else{tx.fillStyle='#17263a';tx.fillRect(x*CELL+1,y*CELL+1,CELL-2,CELL-2)}
- }
+ for(let y=0;y<CH;y++)for(let x=0;x<CW;x++){if(board[y][x])tBlock(x,y,board[y][x]);else{tx.fillStyle='#17263a';tx.fillRect(x*CELL+1,y*CELL+1,CELL-2,CELL-2)}}
  if(piece)for(let r=0;r<piece.shape.length;r++)for(let c=0;c<piece.shape[r].length;c++)if(piece.shape[r][c])tBlock(piece.x+c,piece.y+r,piece.color);
 }
-function tBlock(x,y,color){
- tx.fillStyle=color;tx.fillRect(x*CELL+1,y*CELL+1,CELL-2,CELL-2);
- tx.fillStyle='#ffffff40';tx.fillRect(x*CELL+3,y*CELL+3,CELL-6,3);
- tx.fillStyle='#00000025';tx.fillRect(x*CELL+3,y*CELL+CELL-5,CELL-6,2);
-}
-function startTetris(){
- board=emptyBoard();piece=null;tScore=0;tLines=0;tRunning=true;tTimer=0;tLast=performance.now();
- $('tScore').textContent=0;$('tLines').textContent=0;$('tetrisOverlay').style.display='none';
- newPiece();drawTetris();requestAnimationFrame(tLoop);
-}
+function tBlock(x,y,color){tx.fillStyle=color;tx.fillRect(x*CELL+1,y*CELL+1,CELL-2,CELL-2);tx.fillStyle='#ffffff40';tx.fillRect(x*CELL+3,y*CELL+3,CELL-6,3)}
+function startTetris(){board=emptyBoard();piece=null;tScore=0;tLines=0;tRunning=true;tTimer=0;tLast=performance.now();$('tScore').textContent=0;$('tLines').textContent=0;$('tetrisOverlay').style.display='none';newPiece();drawTetris();requestAnimationFrame(tLoop)}
 function tMove(d){if(tRunning&&!collide(piece.x+d,piece.y,piece.shape)){piece.x+=d;drawTetris()}}
-function tRotate(){
- if(!tRunning)return;
- let shape=piece.shape[0].map((_,i)=>piece.shape.map(row=>row[i]).reverse());
- if(!collide(piece.x,piece.y,shape))piece.shape=shape;
- drawTetris();
-}
+function tRotate(){if(!tRunning)return;let shape=piece.shape[0].map((_,i)=>piece.shape.map(row=>row[i]).reverse());if(!collide(piece.x,piece.y,shape))piece.shape=shape;drawTetris()}
 function tStep(){
  if(!tRunning)return;
  if(!collide(piece.x,piece.y+1,piece.shape))piece.y++;
  else{
   piece.shape.forEach((row,r)=>row.forEach((v,c)=>{if(v&&piece.y+r>=0)board[piece.y+r][piece.x+c]=piece.color}));
-  let cleared=0;
-  board=board.filter(row=>{if(row.every(Boolean)){cleared++;return false}return true});
+  let cleared=0;board=board.filter(row=>{if(row.every(Boolean)){cleared++;return false}return true});
   while(board.length<CH)board.unshift(Array(CW).fill(0));
-  if(cleared){
-   tLines+=cleared;tScore+=[0,100,300,500,800][cleared];
-   $('tScore').textContent=tScore;$('tLines').textContent=tLines;
-   addCoins(cleared*2);addXP(cleared*4);
-  }
+  if(cleared){tLines+=cleared;tScore+=[0,100,300,500,800][cleared];$('tScore').textContent=tScore;$('tLines').textContent=tLines;addCoins(cleared*2);addXP(cleared*4)}
   newPiece();
  }
  drawTetris();
 }
-function tSoftDrop(){if(tRunning){tStep();if(tRunning)tScore+=1;$('tScore').textContent=tScore}}
+function tSoftDrop(){if(tRunning){tStep();if(tRunning)tScore++;$('tScore').textContent=tScore}}
 function tDrop(){if(!tRunning)return;while(!collide(piece.x,piece.y+1,piece.shape))piece.y++;tStep()}
-function tEnd(){
- tRunning=false;save.tetrisBest=Math.max(save.tetrisBest,tScore);
- persist();$('tBest').textContent=save.tetrisBest;
- $('tetrisOverlay').innerHTML='<h2>Игра окончена</h2><p>Очки: '+tScore+'<br>Рекорд: '+save.tetrisBest+'</p><button class="primary" onclick="startTetris()">ЗАНОВО</button>';
- $('tetrisOverlay').style.display='flex';
-}
-function tLoop(t){
- if(!tRunning)return;
- let dt=t-tLast;tLast=t;tTimer+=dt;
- let speed=Math.max(95,650-tLines*24);
- if(tTimer>speed){tTimer=0;tStep()}
- if(tRunning)requestAnimationFrame(tLoop);
-}
+function tEnd(){tRunning=false;save.tetrisBest=Math.max(save.tetrisBest,tScore);persist();$('tBest').textContent=save.tetrisBest;$('tetrisOverlay').innerHTML='<h2>Игра окончена</h2><p>Очки: '+tScore+'<br>Рекорд: '+save.tetrisBest+'</p><button class="primary" onclick="startTetris()">ЗАНОВО</button>';$('tetrisOverlay').style.display='flex'}
+function tLoop(t){if(!tRunning)return;let dt=t-tLast;tLast=t;tTimer+=dt;let speed=Math.max(95,650-tLines*24);if(tTimer>speed){tTimer=0;tStep()}if(tRunning)requestAnimationFrame(tLoop)}
 board=emptyBoard();drawTetris();
 
-/* BLACKJACK 21 */
-let bjDeck=[],bjPlayer=[],bjDealer=[],bjBet=50,bjActive=false,bjHidden=true,bjWins=0;
-const bjSuits=['♠','♥','♦','♣'];
-const bjRanks=['2','3','4','5','6','7','8','9','10','J','Q','K','A'];
-
-function bjMakeDeck(){
- bjDeck=[];
- for(let s of bjSuits)for(let r of bjRanks)bjDeck.push({rank:r,suit:s});
- for(let i=bjDeck.length-1;i>0;i--){
-  let j=Math.floor(Math.random()*(i+1));
-  [bjDeck[i],bjDeck[j]]=[bjDeck[j],bjDeck[i]];
- }
-}
+/* BLACKJACK */
+let bjDeck=[],bjPlayer=[],bjDealer=[],bjBet=50,bjRoundBet=50,bjActive=false,bjHidden=true,bjWins=0;
+const bjSuits=['♠','♥','♦','♣'],bjRanks=['2','3','4','5','6','7','8','9','10','J','Q','K','A'];
+function bjMakeDeck(){bjDeck=[];for(let s of bjSuits)for(let r of bjRanks)bjDeck.push({rank:r,suit:s});for(let i=bjDeck.length-1;i>0;i--){let j=Math.floor(Math.random()*(i+1));[bjDeck[i],bjDeck[j]]=[bjDeck[j],bjDeck[i]]}}
 function bjDraw(){if(!bjDeck.length)bjMakeDeck();return bjDeck.pop()}
-function bjValue(cards){
- let score=0,aces=0;
- for(let c of cards){
-  if(c.rank==='A'){score+=11;aces++}
-  else if(['K','Q','J'].includes(c.rank))score+=10;
-  else score+=Number(c.rank);
- }
- while(score>21&&aces>0){score-=10;aces--}
- return score;
-}
+function bjValue(cards){let score=0,aces=0;for(let c of cards){if(c.rank==='A'){score+=11;aces++}else if(['K','Q','J'].includes(c.rank))score+=10;else score+=Number(c.rank)}while(score>21&&aces>0){score-=10;aces--}return score}
 function bjCardHTML(card,hidden=false){
- if(hidden)return `<div style="width:62px;height:91px;flex-shrink:0;border-radius:9px;background:repeating-linear-gradient(45deg,#344d9a,#344d9a 5px,#24366e 5px,#24366e 10px);border:2px solid #fff;display:grid;place-items:center;font-size:25px;box-shadow:0 5px 12px #0005">★</div>`;
+ if(hidden)return '<div style="width:58px;height:87px;flex-shrink:0;border-radius:9px;background:repeating-linear-gradient(45deg,#344d9a,#344d9a 5px,#24366e 5px,#24366e 10px);border:2px solid white;display:grid;place-items:center;font-size:24px">★</div>';
  let red=card.suit==='♥'||card.suit==='♦';
- return `<div style="width:62px;height:91px;flex-shrink:0;background:#fff;border-radius:9px;color:${red?'#d83d4e':'#192238'};padding:5px;display:flex;flex-direction:column;justify-content:space-between;box-shadow:0 5px 12px #0005;border:1px solid #ddd">
- <div style="font-size:15px;font-weight:900;line-height:1">${card.rank}<br>${card.suit}</div>
- <div style="font-size:28px;text-align:center">${card.suit}</div>
- <div style="font-size:15px;font-weight:900;text-align:right;line-height:1">${card.rank}<br>${card.suit}</div></div>`;
+ return `<div style="width:58px;height:87px;flex-shrink:0;background:white;border-radius:9px;color:${red?'#d83d4e':'#192238'};padding:5px;display:flex;flex-direction:column;justify-content:space-between;box-shadow:0 5px 12px #0005"><div style="font-size:14px;font-weight:900">${card.rank}<br>${card.suit}</div><div style="font-size:25px;text-align:center">${card.suit}</div><div style="font-size:14px;font-weight:900;text-align:right">${card.rank}<br>${card.suit}</div></div>`;
 }
 function bjRender(){
  $('bjPlayer').innerHTML=bjPlayer.map(c=>bjCardHTML(c)).join('');
  $('bjDealer').innerHTML=bjDealer.map((c,i)=>bjCardHTML(c,bjHidden&&i===1)).join('');
- $('bjPlayerScore').textContent=bjValue(bjPlayer);
- $('bjDealerScore').textContent=bjHidden?'?':bjValue(bjDealer);
- $('bjBalance').textContent=save.coins;
- $('bjBet').textContent=bjBet;
- $('bjWins').textContent=bjWins;
- $('bjStart').disabled=bjActive||save.coins<bjBet;
- $('bjStart').textContent=bjActive?'РАЗДАЧА ИДЁТ':'НАЧАТЬ РАЗДАЧУ';
+ $('bjPlayerScore').textContent=bjValue(bjPlayer);$('bjDealerScore').textContent=bjHidden?'?':bjValue(bjDealer);
+ $('bjBalance').textContent=save.coins;$('bjBet').textContent=bjBet;$('bjWins').textContent=bjWins;
+ $('bjStart').disabled=bjActive||save.coins<bjBet;$('bjStart').textContent=bjActive?'РАЗДАЧА ИДЁТ':'НАЧАТЬ РАЗДАЧУ';
 }
-function bjMessage(text,color='#ffe7a4'){
- $('bjMessage').textContent=text;$('bjMessage').style.color=color;
-}
-function bjChangeBet(n){
- if(bjActive)return;
- bjBet=Math.max(25,Math.min(500,bjBet+n));
- bjBet=Math.min(bjBet,Math.max(25,save.coins));
- bjRender();
-}
+function bjMessage(t,color='#ffe7a4'){$('bjMessage').textContent=t;$('bjMessage').style.color=color}
+function bjChangeBet(n){if(bjActive)return;bjBet=Math.max(25,Math.min(500,bjBet+n));bjBet=Math.min(bjBet,Math.max(25,save.coins));bjRender()}
 function bjStart(){
- if(bjActive)return;
- if(save.coins<bjBet){bjMessage('Недостаточно монет','#ff7777');return}
- save.coins-=bjBet;persist();
+ if(bjActive||save.coins<bjBet)return;
+ bjRoundBet=bjBet;save.coins-=bjRoundBet;persist();
  bjMakeDeck();bjPlayer=[bjDraw(),bjDraw()];bjDealer=[bjDraw(),bjDraw()];
  bjActive=true;bjHidden=true;bjMessage('Твой ход');bjRender();
- if(bjValue(bjPlayer)===21)bjStand();
+ let pn=bjValue(bjPlayer)===21,dn=bjValue(bjDealer)===21;
+ if(pn&&dn){bjHidden=false;bjFinish('Ничья: у обоих Blackjack',bjRoundBet)}
+ else if(dn){bjHidden=false;bjFinish('У дилера Blackjack!',0)}
+ else if(pn){bjHidden=false;bjFinish('BLACKJACK! Победа 3:2',Math.floor(bjRoundBet*2.5))}
 }
-function bjHit(){
- if(!bjActive)return;
- bjPlayer.push(bjDraw());
- let score=bjValue(bjPlayer);bjRender();
- if(score>21)bjFinish('ПЕРЕБОР! Ты проиграл',0);
- else if(score===21)bjStand();
-}
-function bjStand(){
- if(!bjActive)return;
- bjHidden=false;
- while(bjValue(bjDealer)<17)bjDealer.push(bjDraw());
- let p=bjValue(bjPlayer),d=bjValue(bjDealer);
- if(d>21)bjFinish('Дилер перебрал! Победа!',bjBet*2);
- else if(p>d)bjFinish('ПОБЕДА!',bjBet*2);
- else if(p===d)bjFinish('НИЧЬЯ',bjBet);
- else bjFinish('Дилер победил',0);
-}
-function bjDouble(){
- if(!bjActive||bjPlayer.length!==2)return;
- if(save.coins<bjBet){bjMessage('Не хватает монет для удвоения','#ff7777');return}
- save.coins-=bjBet;bjBet*=2;bjPlayer.push(bjDraw());bjRender();
- if(bjValue(bjPlayer)>21){bjHidden=false;bjFinish('Перебор! Проигрыш',0)}
- else bjStand();
-}
+function bjHit(){if(!bjActive)return;bjPlayer.push(bjDraw());let score=bjValue(bjPlayer);bjRender();if(score>21)bjFinish('ПЕРЕБОР! Ты проиграл',0);else if(score===21)bjStand()}
+function bjStand(){if(!bjActive)return;bjHidden=false;while(bjValue(bjDealer)<17)bjDealer.push(bjDraw());let p=bjValue(bjPlayer),d=bjValue(bjDealer);if(d>21)bjFinish('Дилер перебрал! Победа!',bjRoundBet*2);else if(p>d)bjFinish('ПОБЕДА!',bjRoundBet*2);else if(p===d)bjFinish('НИЧЬЯ',bjRoundBet);else bjFinish('Дилер победил',0)}
+function bjDouble(){if(!bjActive||bjPlayer.length!==2)return;if(save.coins<bjRoundBet){bjMessage('Не хватает монет для удвоения','#ff7777');return}save.coins-=bjRoundBet;bjRoundBet*=2;bjPlayer.push(bjDraw());bjRender();if(bjValue(bjPlayer)>21){bjHidden=false;bjFinish('Перебор! Проигрыш',0)}else bjStand()}
 function bjFinish(message,payout){
- bjActive=false;bjHidden=false;
- if(payout>0){
-  save.coins+=payout;
-  if(payout>bjBet)bjWins++;
- }else bjWins=Math.max(0,bjWins);
- persist();bjRender();
- bjMessage(message,payout>0?'#9cf2bd':'#ff9b9b');
- $('bjStart').textContent='СЛЕДУЮЩАЯ РАЗДАЧА';
+ bjActive=false;bjHidden=false;save.coins+=payout;if(payout>bjRoundBet)bjWins++;persist();bjRender();bjMessage(message,payout>0?'#9cf2bd':'#ff9b9b');
 }
 
 /* КЛАВИАТУРА */
@@ -653,9 +443,10 @@ document.addEventListener('keydown',e=>{
  let key=e.key.toLowerCase();
  if($('bus').classList.contains('active')){
   if(['arrowleft','arrowright','arrowdown',' '].includes(key))e.preventDefault();
-  if(key==='arrowleft'||key==='a')bSteer=-1;
-  if(key==='arrowright'||key==='d')bSteer=1;
+  if(key==='arrowleft'||key==='a')setSteer(-1);
+  if(key==='arrowright'||key==='d')setSteer(1);
   if(key==='arrowdown'||key==='s')bBrake=true;
+  if(key==='arrowup'||key==='w')bGas=true;
  }
  if($('snake').classList.contains('active')){
   if(key==='arrowup'||key==='w')snakeTurn(0,-1);
@@ -664,21 +455,16 @@ document.addEventListener('keydown',e=>{
   if(key==='arrowright'||key==='d')snakeTurn(1,0);
  }
  if($('tetris').classList.contains('active')){
-  if(key==='arrowleft')tMove(-1);
-  if(key==='arrowright')tMove(1);
-  if(key==='arrowup')tRotate();
-  if(key==='arrowdown')tSoftDrop();
-  if(e.code==='Space'){e.preventDefault();tDrop()}
+  if(key==='arrowleft')tMove(-1);if(key==='arrowright')tMove(1);if(key==='arrowup')tRotate();if(key==='arrowdown')tSoftDrop();if(e.code==='Space'){e.preventDefault();tDrop()}
  }
 });
 document.addEventListener('keyup',e=>{
  let key=e.key.toLowerCase();
- if(key==='arrowleft'||key==='arrowright'||key==='a'||key==='d')bSteer=0;
+ if(key==='arrowleft'||key==='arrowright'||key==='a'||key==='d'){if(!$('wheel').matches(':active')){bSteer=0;wheelAngle=0;updateWheel()}}
  if(key==='arrowdown'||key==='s')bBrake=false;
+ if(key==='arrowup'||key==='w')bGas=false;
 });
-document.addEventListener('visibilitychange',()=>{
- if(document.hidden){bSteer=0;bBrake=false}
-});
+document.addEventListener('visibilitychange',()=>{if(document.hidden){bSteer=0;bBrake=false;bGas=false}});
 </script>
 </body>
 </html>
