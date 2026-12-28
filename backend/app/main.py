@@ -1,0 +1,322 @@
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import shutil
+import time
+from typing import Optional
+
+from fastapi import Depends, FastAPI, HTTPException, Request, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+from sse_starlette.sse import EventSourceResponse
+
+from .config import FRONTEND, settings
+from .database import db
+from .reports import build_html_report, build_pdf_report
+from .security import (
+    create_token,
+    decode_token,
+    hash_password,
+    host_matches_allowlist,
+    normalize_host,
+    rate_limiter,
+    validate_scan_target,
+    verify_password,
+)
+from .tasks import scan_manager
+from .tools import TOOL_PATHS, tool_available
+
+app = FastAPI(title="BLACKBOX SCANNER", docs_url=None, redoc_url=None)
+
+
+class LoginIn(BaseModel):
+    username: str
+    password: str
+
+
+class PasswordChangeIn(BaseModel):
+    current_password: str
+    new_password: str = Field(min_length=8)
+
+
+class AllowIn(BaseModel):
+    host: str
+    note: str = ""
+
+
+class ScanIn(BaseModel):
+    url: str
+    mode: str = "basic"
+
+
+def _client_key(request: Request) -> str:
+    return request.client.host if request.client else "unknown"
+
+
+def require_auth(request: Request) -> str:
+    auth = request.headers.get("Authorization") or ""
+    token = ""
+    if auth.lower().startswith("bearer "):
+        token = auth[7:].strip()
+    if not token:
+        token = request.cookies.get("bbs_token") or ""
+    if not token:
+        raise HTTPException(401, "Требуется вход")
+    sub = decode_token(token)
+    if not sub:
+        raise HTTPException(401, "Сессия истекла")
+    return sub
+
+
+@app.middleware("http")
+async def security_headers(request: Request, call_next):
+    if not rate_limiter.allow(_client_key(request)):
+        return JSONResponse({"detail": "Слишком много запросов"}, status_code=429)
+    response = await call_next(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+@app.on_event("startup")
+async def startup():
+    await db.init()
+    await scan_manager.start()
+
+
+@app.on_event("shutdown")
+async def shutdown():
+    await scan_manager.stop()
+
+
+@app.post("/api/login")
+async def login(body: LoginIn, response: Response, request: Request):
+    user = await db.get_user(body.username)
+    if not user or not verify_password(body.password, user["password_hash"]):
+        await db.audit(body.username, "login_failed", _client_key(request))
+        raise HTTPException(401, "Неверный логин или пароль")
+    token = create_token(user["username"])
+    await db.audit(user["username"], "login", _client_key(request))
+    response.set_cookie(
+        "bbs_token",
+        token,
+        httponly=True,
+        samesite="lax",
+        max_age=settings.session_hours * 3600,
+    )
+    return {"token": token, "username": user["username"]}
+
+
+@app.post("/api/logout")
+async def logout(response: Response, user: str = Depends(require_auth)):
+    response.delete_cookie("bbs_token")
+    await db.audit(user, "logout", "")
+    return {"ok": True}
+
+
+@app.get("/api/me")
+async def me(user: str = Depends(require_auth)):
+    return {"username": user}
+
+
+@app.post("/api/password")
+async def change_password(body: PasswordChangeIn, user: str = Depends(require_auth)):
+    row = await db.get_user(user)
+    if not row or not verify_password(body.current_password, row["password_hash"]):
+        raise HTTPException(400, "Текущий пароль неверен")
+    await db.update_password(user, hash_password(body.new_password))
+    await db.audit(user, "password_change", "")
+    return {"ok": True}
+
+
+@app.get("/api/dashboard")
+async def dashboard(user: str = Depends(require_auth)):
+    stats = await db.dashboard_stats()
+    # server status
+    load = os.getloadavg() if hasattr(os, "getloadavg") else (0, 0, 0)
+    mem = _meminfo()
+    tools = {name: tool_available(name if name != "testssl" else "testssl") for name in TOOL_PATHS}
+    # fix testssl key
+    tools = {}
+    for name in ("nmap", "whatweb", "httpx", "katana", "nuclei", "nikto", "testssl", "ffuf", "curl"):
+        tools[name] = tool_available(name)
+    return {
+        **stats,
+        "server": {
+            "load": load,
+            "memory": mem,
+            "active_scans": scan_manager.active_count,
+            "queue_size": scan_manager._queue.qsize(),
+        },
+        "tools": tools,
+    }
+
+
+@app.get("/api/allowlist")
+async def get_allowlist(user: str = Depends(require_auth)):
+    return await db.list_allowlist()
+
+
+@app.post("/api/allowlist")
+async def add_allowlist(body: AllowIn, user: str = Depends(require_auth)):
+    host = normalize_host(body.host)
+    if not host or "/" in host or " " in host:
+        raise HTTPException(400, "Укажите домен без схемы и пути, например example.com")
+    try:
+        item = await db.add_allowlist(host, body.note)
+    except Exception as e:
+        raise HTTPException(400, f"Не удалось добавить: {e}")
+    await db.audit(user, "allowlist_add", host)
+    return item
+
+
+@app.delete("/api/allowlist/{item_id}")
+async def del_allowlist(item_id: int, user: str = Depends(require_auth)):
+    await db.remove_allowlist(item_id)
+    await db.audit(user, "allowlist_del", str(item_id))
+    return {"ok": True}
+
+
+@app.post("/api/scans")
+async def create_scan(body: ScanIn, user: str = Depends(require_auth)):
+    if body.mode not in ("basic", "advanced", "deep"):
+        raise HTTPException(400, "Режим: basic | advanced | deep")
+    allow = [a["host"] for a in await db.list_allowlist()]
+    ok, err, normalized = validate_scan_target(body.url, allow)
+    if not ok:
+        raise HTTPException(400, err)
+    # concurrency soft check
+    if scan_manager.active_count >= settings.max_concurrent_scans and scan_manager._queue.qsize() >= 5:
+        raise HTTPException(429, "Очередь переполнена, подождите")
+    scan_id = await db.create_scan(normalized, body.mode)
+    await db.audit(user, "scan_create", f"id={scan_id} url={normalized} mode={body.mode}")
+    await scan_manager.enqueue(scan_id)
+    return {"id": scan_id, "url": normalized, "mode": body.mode}
+
+
+@app.get("/api/scans")
+async def list_scans(user: str = Depends(require_auth)):
+    return await db.list_scans(100)
+
+
+@app.get("/api/scans/{scan_id}")
+async def get_scan(scan_id: int, user: str = Depends(require_auth)):
+    scan = await db.get_scan(scan_id)
+    if not scan:
+        raise HTTPException(404, "Не найдено")
+    findings = await db.get_findings(scan_id)
+    steps = await db.get_steps(scan_id)
+    return {"scan": scan, "findings": findings, "steps": steps}
+
+
+@app.post("/api/scans/{scan_id}/cancel")
+async def cancel_scan(scan_id: int, user: str = Depends(require_auth)):
+    scan = await db.get_scan(scan_id)
+    if not scan:
+        raise HTTPException(404, "Не найдено")
+    if scan["status"] in ("done", "error", "canceled"):
+        return {"ok": True, "status": scan["status"]}
+    scan_manager.request_cancel(scan_id)
+    if scan["status"] == "queued":
+        await db.update_scan(scan_id, status="canceled")
+    await db.audit(user, "scan_cancel", str(scan_id))
+    return {"ok": True}
+
+
+@app.get("/api/scans/{scan_id}/events")
+async def scan_events(scan_id: int, request: Request):
+    # auth via query token for EventSource (no custom headers)
+    token = request.query_params.get("token") or request.cookies.get("bbs_token") or ""
+    if not decode_token(token):
+        raise HTTPException(401, "Требуется вход")
+    scan = await db.get_scan(scan_id)
+    if not scan:
+        raise HTTPException(404, "Не найдено")
+
+    async def gen():
+        last_log = 0
+        last_findings = 0
+        while True:
+            if await request.is_disconnected():
+                break
+            s = await db.get_scan(scan_id)
+            logs = await db.get_logs(scan_id, last_log)
+            findings = await db.get_findings(scan_id)
+            steps = await db.get_steps(scan_id)
+            if logs:
+                last_log = logs[-1]["id"]
+            payload = {
+                "scan": s,
+                "logs": logs,
+                "findings": findings[last_findings:],
+                "findings_total": len(findings),
+                "steps": steps,
+            }
+            last_findings = len(findings)
+            yield {"event": "update", "data": json.dumps(payload, ensure_ascii=False)}
+            if s and s["status"] in ("done", "error", "canceled"):
+                yield {"event": "done", "data": json.dumps({"status": s["status"]})}
+                break
+            await asyncio.sleep(1.0)
+
+    return EventSourceResponse(gen())
+
+
+@app.get("/api/scans/{scan_id}/report.html")
+async def report_html(scan_id: int, user: str = Depends(require_auth)):
+    path = await build_html_report(scan_id)
+    return FileResponse(path, media_type="text/html", filename=path.name)
+
+
+@app.get("/api/scans/{scan_id}/report.pdf")
+async def report_pdf(scan_id: int, user: str = Depends(require_auth)):
+    path = await build_pdf_report(scan_id)
+    return FileResponse(path, media_type="application/pdf", filename=path.name)
+
+
+@app.get("/api/health")
+async def health():
+    return {"ok": True, "app": settings.app_name}
+
+
+def _meminfo() -> dict:
+    try:
+        info = {}
+        with open("/proc/meminfo") as f:
+            for line in f:
+                if ":" in line:
+                    k, v = line.split(":", 1)
+                    info[k] = v.strip()
+        total = int(info.get("MemTotal", "0 kB").split()[0])
+        avail = int(info.get("MemAvailable", "0 kB").split()[0])
+        return {"total_mb": total // 1024, "available_mb": avail // 1024}
+    except Exception:
+        return {}
+
+
+# static frontend
+if FRONTEND.exists():
+    app.mount("/assets", StaticFiles(directory=str(FRONTEND)), name="assets")
+
+
+@app.get("/")
+async def index():
+    index = FRONTEND / "index.html"
+    if not index.exists():
+        return HTMLResponse("<h1>BLACKBOX SCANNER</h1><p>frontend missing</p>")
+    return FileResponse(index)
+
+
+@app.get("/{path:path}")
+async def spa(path: str):
+    # serve static files from frontend, else index for SPA routes
+    candidate = FRONTEND / path
+    if candidate.is_file() and candidate.resolve().is_relative_to(FRONTEND.resolve()):
+        return FileResponse(candidate)
+    index = FRONTEND / "index.html"
+    return FileResponse(index)

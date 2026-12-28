@@ -1,0 +1,737 @@
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import re
+import shutil
+import tempfile
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Callable, Optional
+from urllib.parse import urlparse
+
+TOOL_PATHS = {
+    "nmap": shutil.which("nmap") or "/usr/bin/nmap",
+    "whatweb": shutil.which("whatweb") or "/usr/bin/whatweb",
+    "httpx": shutil.which("httpx") or "/usr/local/bin/httpx",
+    "katana": shutil.which("katana") or "/usr/local/bin/katana",
+    "nuclei": shutil.which("nuclei") or "/usr/local/bin/nuclei",
+    "nikto": shutil.which("nikto") or "/usr/local/bin/nikto",
+    "testssl": shutil.which("testssl.sh") or "/usr/local/bin/testssl.sh",
+    "ffuf": shutil.which("ffuf") or "/usr/local/bin/ffuf",
+    "curl": shutil.which("curl") or "/usr/bin/curl",
+}
+
+
+@dataclass
+class ToolResult:
+    tool: str
+    ok: bool
+    findings: list[dict]
+    raw: str = ""
+    error: str = ""
+
+
+def tool_available(name: str) -> bool:
+    path = TOOL_PATHS.get(name)
+    return bool(path and Path(path).exists())
+
+
+async def run_cmd(
+    argv: list[str],
+    timeout: int,
+    cwd: Optional[str] = None,
+    env: Optional[dict] = None,
+) -> tuple[int, str, str]:
+    """Run a fixed argv list (no shell)."""
+    run_env = os.environ.copy()
+    if env:
+        run_env.update(env)
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            *argv,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+            cwd=cwd,
+            env=run_env,
+        )
+        try:
+            out_b, err_b = await asyncio.wait_for(proc.communicate(), timeout=timeout)
+        except asyncio.TimeoutError:
+            proc.kill()
+            await proc.wait()
+            return 124, "", f"timeout after {timeout}s"
+        return proc.returncode or 0, out_b.decode("utf-8", "replace"), err_b.decode("utf-8", "replace")
+    except FileNotFoundError:
+        return 127, "", f"binary not found: {argv[0]}"
+    except Exception as e:
+        return 1, "", str(e)
+
+
+def host_of(url: str) -> str:
+    return urlparse(url).hostname or ""
+
+
+def base_url(url: str) -> str:
+    p = urlparse(url)
+    port = f":{p.port}" if p.port and p.port not in (80, 443) else ""
+    return f"{p.scheme}://{p.hostname}{port}"
+
+
+# ---- individual scanners ----
+
+async def scan_http_headers(url: str, timeout: int) -> ToolResult:
+    findings = []
+    argv = [TOOL_PATHS["curl"], "-sSI", "--max-time", str(min(timeout, 30)), url]
+    code, out, err = await run_cmd(argv, timeout)
+    if code != 0 and not out:
+        return ToolResult("headers", False, [], out + err, err or "curl failed")
+    text = out
+    lower = text.lower()
+    checks = [
+        ("strict-transport-security", "High", "Отсутствует HSTS",
+         "Браузер не принуждается к HTTPS.", "Добавьте заголовок Strict-Transport-Security."),
+        ("content-security-policy", "Medium", "Отсутствует Content-Security-Policy",
+         "Выше риск XSS и инъекций контента.", "Настройте CSP."),
+        ("x-frame-options", "Medium", "Отсутствует X-Frame-Options / frame-ancestors",
+         "Возможен clickjacking.", "Добавьте X-Frame-Options: DENY или CSP frame-ancestors."),
+        ("x-content-type-options", "Low", "Отсутствует X-Content-Type-Options",
+         "Возможен MIME sniffing.", "Добавьте X-Content-Type-Options: nosniff."),
+        ("referrer-policy", "Low", "Отсутствует Referrer-Policy",
+         "URL могут утекать через Referer.", "Задайте Referrer-Policy."),
+        ("permissions-policy", "Informational", "Отсутствует Permissions-Policy",
+         "Нет явного ограничения API браузера.", "Задайте Permissions-Policy."),
+    ]
+    for header, sev, title, impact, fix in checks:
+        if header not in lower:
+            # special-case frame-ancestors in CSP covering XFO
+            if header == "x-frame-options" and "frame-ancestors" in lower:
+                continue
+            findings.append({
+                "title": title,
+                "severity": sev,
+                "description": f"В ответе сервера не найден заголовок {header}.",
+                "url": url,
+                "evidence": text[:1500],
+                "impact": impact,
+                "remediation": fix,
+                "tool": "headers",
+                "status": "confirmed",
+            })
+    # server banner
+    m = re.search(r"(?im)^server:\s*(.+)$", text)
+    if m:
+        findings.append({
+            "title": "Раскрыт заголовок Server",
+            "severity": "Informational",
+            "description": f"Сервер сообщает: {m.group(1).strip()}",
+            "url": url,
+            "evidence": m.group(0),
+            "impact": "Упрощает fingerprinting.",
+            "remediation": "Скройте или обезличьте Server.",
+            "tool": "headers",
+            "status": "confirmed",
+        })
+    return ToolResult("headers", True, findings, text)
+
+
+async def scan_nmap(url: str, timeout: int, deep: bool = False) -> ToolResult:
+    host = host_of(url)
+    if not host:
+        return ToolResult("nmap", False, [], "", "no host")
+    # Detect transparent DNS/TCP proxies that map public hosts to 198.18.0.0/15
+    # (common in some sandboxes). Connect-scan then looks like "everything is open".
+    resolved = []
+    try:
+        import socket as _socket
+        for info in _socket.getaddrinfo(host, None):
+            ip = info[4][0]
+            if ip not in resolved:
+                resolved.append(ip)
+    except Exception:
+        pass
+    proxy_dns = any(ip.startswith("198.18.") for ip in resolved)
+
+    ports = "21,22,25,53,80,110,143,443,445,3306,3389,5432,5900,6379,8080,8443,9200,27017"
+    if deep and not proxy_dns:
+        ports = "1-1024,3306,3389,5432,5900,6379,8080,8443,9200,27017"
+    argv = [
+        TOOL_PATHS["nmap"], "-sT", "-Pn", "--open",
+        "-p", ports,
+        "-T4",
+        "--host-timeout", f"{max(30, timeout - 10)}s",
+        "-oX", "-",
+        host,
+    ]
+    code, out, err = await run_cmd(argv, timeout)
+    findings = []
+    open_ports = re.findall(r'portid="(\d+)".*?state="open"', out, re.S)
+    if not open_ports:
+        open_ports = re.findall(r"(\d+)/tcp\s+open", out + err)
+    open_set = set(open_ports)
+
+    # Heuristic: if proxy DNS and many unrelated ports appear open, treat as unreliable
+    suspicious_many = proxy_dns and len(open_set) >= 8
+
+    risky = {
+        "21": ("FTP открыт", "Medium", "FTP часто небезопасен (plaintext). Отключите или ограничьте доступ."),
+        "22": ("SSH доступен", "Informational", "Убедитесь в ключах, без паролей и fail2ban."),
+        "23": ("Telnet открыт", "Critical", "Telnet передаёт данные открытым текстом. Отключите."),
+        "25": ("SMTP открыт", "Low", "Проверьте, нужен ли внешний SMTP."),
+        "3306": ("MySQL открыт наружу", "High", "Базы данных не должны быть публичными. Закройте порт / firewall."),
+        "3389": ("RDP открыт", "High", "Ограничьте RDP VPN/allowlist."),
+        "5432": ("PostgreSQL открыт наружу", "High", "Закройте порт firewall."),
+        "6379": ("Redis открыт наружу", "Critical", "Redis без auth критичен. Закройте немедленно."),
+        "27017": ("MongoDB открыт наружу", "Critical", "Закройте MongoDB от интернета."),
+        "445": ("SMB открыт", "High", "SMB не должен быть доступен из интернета."),
+        "5900": ("VNC открыт", "High", "Ограничьте VNC."),
+    }
+
+    if suspicious_many:
+        findings.append({
+            "title": "Nmap: результат портов ненадёжен (DNS/TCP proxy)",
+            "severity": "Informational",
+            "description": (
+                f"Хост резолвится в {', '.join(resolved)}. Среда, похоже, использует "
+                "прозрачный прокси (198.18.x), из‑за чего connect-scan показывает лишние open-порты. "
+                f"Сырой список: {', '.join(sorted(open_set, key=int))}."
+            ),
+            "url": host,
+            "evidence": out[:2000],
+            "impact": "Ложные срабатывания по портам.",
+            "remediation": "Проверяйте порты с хоста вне этой среды или через внешний VPS.",
+            "tool": "nmap",
+            "status": "likely false positive",
+        })
+        # Still report only 80/443 presence informatively
+        for p in ("80", "443"):
+            if p in open_set:
+                findings.append({
+                    "title": f"Порт {p}/tcp отвечает (через proxy)",
+                    "severity": "Informational",
+                    "description": f"Connect на {p} успешен (с учётом proxy DNS).",
+                    "url": f"{host}:{p}",
+                    "evidence": f"port {p}/tcp open; resolved={resolved}",
+                    "impact": "Информационно.",
+                    "remediation": "Ок для веб-сервисов.",
+                    "tool": "nmap",
+                    "status": "potential",
+                })
+    else:
+        for p in sorted(open_set, key=lambda x: int(x)):
+            status = "potential" if proxy_dns else "confirmed"
+            if p in risky:
+                title, sev, fix = risky[p]
+                if proxy_dns and sev in ("Critical", "High"):
+                    sev = "Medium"
+                    status = "potential"
+                findings.append({
+                    "title": f"{title} (порт {p})",
+                    "severity": sev,
+                    "description": f"Nmap обнаружил открытый TCP-порт {p} на {host}.",
+                    "url": f"{host}:{p}",
+                    "evidence": f"port {p}/tcp open; resolved={resolved}",
+                    "impact": "Расширяет поверхность атаки.",
+                    "remediation": fix,
+                    "tool": "nmap",
+                    "status": status,
+                })
+            elif p not in ("80", "443"):
+                findings.append({
+                    "title": f"Открыт порт {p}/tcp",
+                    "severity": "Informational",
+                    "description": f"Обнаружен открытый порт {p} на {host}.",
+                    "url": f"{host}:{p}",
+                    "evidence": f"port {p}/tcp open",
+                    "impact": "Дополнительная поверхность атаки.",
+                    "remediation": "Закройте ненужные порты.",
+                    "tool": "nmap",
+                    "status": status,
+                })
+        if not findings and open_ports:
+            findings.append({
+                "title": "Открытые порты",
+                "severity": "Informational",
+                "description": f"Открыты: {', '.join(sorted(set(open_ports), key=int))}",
+                "url": host,
+                "evidence": out[:2000],
+                "impact": "Информационно.",
+                "remediation": "Оставляйте только необходимые сервисы.",
+                "tool": "nmap",
+                "status": "confirmed",
+            })
+    ok = code in (0, 1)
+    return ToolResult("nmap", ok or bool(open_ports), findings, out or err, err if code not in (0, 1) else "")
+
+
+async def scan_whatweb(url: str, timeout: int) -> ToolResult:
+    argv = [TOOL_PATHS["whatweb"], "--color=never", "-a", "3", "--log-json=-", url]
+    code, out, err = await run_cmd(argv, timeout)
+    findings = []
+    # try parse json lines
+    tech = []
+    for line in out.splitlines():
+        line = line.strip()
+        if not line.startswith("{"):
+            continue
+        try:
+            data = json.loads(line)
+            plugins = data.get("plugins") or {}
+            for name, meta in plugins.items():
+                ver = ""
+                if isinstance(meta, dict):
+                    v = meta.get("version")
+                    if isinstance(v, list) and v:
+                        ver = str(v[0])
+                    elif v:
+                        ver = str(v)
+                tech.append(f"{name}{(' ' + ver) if ver else ''}")
+        except json.JSONDecodeError:
+            continue
+    if not tech and out:
+        # plaintext fallback
+        tech = [out.strip()[:500]]
+    if tech:
+        findings.append({
+            "title": "Технологии сайта (fingerprint)",
+            "severity": "Informational",
+            "description": "WhatWeb определил стек: " + ", ".join(tech[:40]),
+            "url": url,
+            "evidence": ", ".join(tech[:40]),
+            "impact": "Помогает атакующему выбрать эксплойты под стек.",
+            "remediation": "Скрывайте версии ПО где возможно; держите ПО обновлённым.",
+            "tool": "whatweb",
+            "status": "confirmed",
+        })
+    return ToolResult("whatweb", code == 0 or bool(tech), findings, out or err, err if code != 0 and not tech else "")
+
+
+async def scan_httpx(url: str, timeout: int) -> ToolResult:
+    argv = [
+        TOOL_PATHS["httpx"], "-u", url, "-silent", "-json",
+        "-title", "-tech-detect", "-status-code", "-web-server",
+        "-cdn", "-tls-grab", "-timeout", str(min(15, timeout)),
+    ]
+    code, out, err = await run_cmd(argv, timeout)
+    findings = []
+    for line in out.splitlines():
+        try:
+            data = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        status = data.get("status_code") or data.get("status-code")
+        title = data.get("title") or ""
+        server = data.get("webserver") or data.get("web-server") or ""
+        techs = data.get("tech") or data.get("technologies") or []
+        findings.append({
+            "title": f"HTTP ответ {status}" + (f" — {title}" if title else ""),
+            "severity": "Informational",
+            "description": f"httpx: status={status}, server={server}, tech={techs}",
+            "url": data.get("url") or url,
+            "evidence": line[:1500],
+            "impact": "Информация о поверхности.",
+            "remediation": "Проверьте, что лишние сервисы не торчат наружу.",
+            "tool": "httpx",
+            "status": "confirmed",
+        })
+        # http without redirect to https
+        final = data.get("url") or url
+        if final.startswith("http://"):
+            findings.append({
+                "title": "Сайт доступен по HTTP без TLS",
+                "severity": "Medium",
+                "description": "Финальный URL использует незашифрованный HTTP.",
+                "url": final,
+                "evidence": line[:500],
+                "impact": "Возможен перехват трафика.",
+                "remediation": "Включите HTTPS и редирект с HTTP.",
+                "tool": "httpx",
+                "status": "confirmed",
+            })
+    return ToolResult("httpx", code == 0 or bool(findings), findings, out or err, err if code != 0 and not findings else "")
+
+
+async def scan_sensitive_paths(url: str, timeout: int) -> ToolResult:
+    """Check common sensitive paths with curl (no ffuf wordlist blast by default)."""
+    base = base_url(url).rstrip("/")
+    paths = [
+        "/.git/HEAD", "/.env", "/.env.local", "/.svn/entries",
+        "/backup.zip", "/backup.sql", "/db.sql", "/dump.sql",
+        "/.DS_Store", "/wp-config.php.bak", "/config.php.bak",
+        "/server-status", "/phpinfo.php", "/actuator/health",
+        "/.aws/credentials", "/id_rsa", "/.htaccess",
+        "/api/swagger.json", "/swagger-ui.html", "/openapi.json",
+        "/robots.txt", "/sitemap.xml",
+    ]
+    findings = []
+    raw_parts = []
+    sem = asyncio.Semaphore(6)
+
+    async def check(path: str):
+        async with sem:
+            target = base + path
+            argv = [
+                TOOL_PATHS["curl"], "-sS", "-o", "/dev/null", "-w", "%{http_code} %{size_download}",
+                "--max-time", "8", "-A", "BLACKBOX-SCANNER/1.0", target,
+            ]
+            code, out, err = await run_cmd(argv, 12)
+            raw_parts.append(f"{path} -> {out.strip()} ({code})")
+            parts = out.strip().split()
+            if len(parts) >= 1 and parts[0] in ("200", "401", "403"):
+                http_code = parts[0]
+                size = parts[1] if len(parts) > 1 else "?"
+                # robots/sitemap are informational only
+                if path in ("/robots.txt", "/sitemap.xml"):
+                    if http_code == "200":
+                        findings.append({
+                            "title": f"Доступен {path}",
+                            "severity": "Informational",
+                            "description": f"HTTP {http_code}, размер {size}",
+                            "url": target,
+                            "evidence": out.strip(),
+                            "impact": "Может раскрывать структуру сайта.",
+                            "remediation": "Проверьте содержимое на чувствительные пути.",
+                            "tool": "paths",
+                            "status": "confirmed",
+                        })
+                    return
+                sev = "Critical" if path in ("/.env", "/.git/HEAD", "/.aws/credentials", "/id_rsa", "/backup.sql", "/dump.sql") else "High"
+                if http_code == "200":
+                    findings.append({
+                        "title": f"Доступен чувствительный путь {path}",
+                        "severity": sev,
+                        "description": f"Сервер ответил HTTP {http_code} на {path} (size={size}).",
+                        "url": target,
+                        "evidence": out.strip(),
+                        "impact": "Возможна утечка исходников, секретов или бэкапов.",
+                        "remediation": "Немедленно закройте доступ; ротируйте секреты если файл читался.",
+                        "tool": "paths",
+                        "status": "confirmed" if path != "/actuator/health" else "potential",
+                    })
+                elif http_code in ("401", "403") and path in ("/.git/HEAD", "/.env", "/server-status"):
+                    findings.append({
+                        "title": f"Путь {path} существует (HTTP {http_code})",
+                        "severity": "Medium",
+                        "description": "Ресурс есть, но закрыт авторизацией/запретом.",
+                        "url": target,
+                        "evidence": out.strip(),
+                        "impact": "Подтверждает наличие чувствительного ресурса.",
+                        "remediation": "Удалите ресурс с публичного сервера.",
+                        "tool": "paths",
+                        "status": "potential",
+                    })
+
+    await asyncio.gather(*(check(p) for p in paths))
+    return ToolResult("paths", True, findings, "\n".join(raw_parts))
+
+
+async def scan_katana(url: str, timeout: int) -> ToolResult:
+    argv = [
+        TOOL_PATHS["katana"], "-u", url, "-silent", "-d", "2",
+        "-c", "10", "-timeout", "8", "-no-color",
+    ]
+    code, out, err = await run_cmd(argv, timeout)
+    urls = [l.strip() for l in out.splitlines() if l.strip().startswith("http")]
+    findings = []
+    if urls:
+        findings.append({
+            "title": f"Обнаружено URL при обходе: {len(urls)}",
+            "severity": "Informational",
+            "description": "Katana собрал ссылки (первые 30):\n" + "\n".join(urls[:30]),
+            "url": url,
+            "evidence": "\n".join(urls[:50]),
+            "impact": "Карта поверхности для дальнейшего аудита.",
+            "remediation": "Убедитесь, что служебные пути не публичны.",
+            "tool": "katana",
+            "status": "confirmed",
+        })
+        # look for juicy paths in crawl
+        juicy = [u for u in urls if re.search(r"(admin|login|api|debug|swagger|graphql|\.git|\.env|backup)", u, re.I)]
+        for u in juicy[:15]:
+            findings.append({
+                "title": "Интересный URL в обходе",
+                "severity": "Low",
+                "description": u,
+                "url": u,
+                "evidence": u,
+                "impact": "Может указывать на админку или API.",
+                "remediation": "Проверьте доступность и авторизацию.",
+                "tool": "katana",
+                "status": "potential",
+            })
+    return ToolResult("katana", code == 0 or bool(urls), findings, out or err, err if code != 0 and not urls else "")
+
+
+async def scan_nuclei(url: str, timeout: int, intensity: str = "basic") -> ToolResult:
+    # severity filter by mode
+    sev = "critical,high" if intensity == "basic" else "critical,high,medium"
+    if intensity == "deep":
+        sev = "critical,high,medium,low"
+    argv = [
+        TOOL_PATHS["nuclei"], "-u", url, "-jsonl", "-silent", "-nc",
+        "-severity", sev,
+        "-rate-limit", "50",
+        "-c", "15",
+        "-timeout", "8",
+        "-retries", "1",
+    ]
+    # exclude intrusive for basic/advanced
+    if intensity != "deep":
+        argv += ["-exclude-tags", "intrusive,dos,fuzz"]
+    code, out, err = await run_cmd(argv, timeout)
+    findings = []
+    for line in out.splitlines():
+        try:
+            data = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        info = data.get("info") or {}
+        severity = (info.get("severity") or "info").capitalize()
+        if severity.lower() == "info":
+            severity = "Informational"
+        findings.append({
+            "title": info.get("name") or data.get("template-id") or "Nuclei finding",
+            "severity": severity if severity in ("Critical", "High", "Medium", "Low", "Informational") else "Informational",
+            "description": (info.get("description") or "")[:2000],
+            "url": data.get("matched-at") or data.get("host") or url,
+            "evidence": json.dumps({k: data.get(k) for k in ("template-id", "matcher-name", "extracted-results", "curl-command") if data.get(k)})[:2000],
+            "impact": ", ".join(info.get("classification", {}).get("cwe-id") or []) or "См. описание шаблона.",
+            "remediation": (info.get("remediation") or "Следуйте рекомендациям в описании шаблона Nuclei."),
+            "tool": "nuclei",
+            "status": "confirmed" if severity in ("Critical", "High") else "potential",
+        })
+    return ToolResult("nuclei", code == 0 or bool(findings), findings, out or err, err if code not in (0,) and not findings else "")
+
+
+async def scan_nikto(url: str, timeout: int) -> ToolResult:
+    argv = [
+        TOOL_PATHS["nikto"], "-h", url, "-Format", "json", "-output", "-",
+        "-maxtime", f"{max(30, timeout - 15)}s", "-nointeractive",
+    ]
+    code, out, err = await run_cmd(argv, timeout)
+    findings = []
+    data = None
+    try:
+        data = json.loads(out) if out.strip().startswith("{") or out.strip().startswith("[") else None
+    except json.JSONDecodeError:
+        # sometimes nikto prints banners before json
+        m = re.search(r"(\{.*\}|\[.*\])", out, re.S)
+        if m:
+            try:
+                data = json.loads(m.group(1))
+            except json.JSONDecodeError:
+                data = None
+    vulnerabilities = []
+    if isinstance(data, dict):
+        vulnerabilities = data.get("vulnerabilities") or data.get("items") or []
+        if not vulnerabilities and "host" in data:
+            # alternate structure
+            for h in data.get("host", []) if isinstance(data.get("host"), list) else [data]:
+                vulnerabilities.extend(h.get("vulnerabilities") or [])
+    elif isinstance(data, list):
+        for item in data:
+            if isinstance(item, dict):
+                vulnerabilities.extend(item.get("vulnerabilities") or [item])
+    for v in vulnerabilities:
+        if not isinstance(v, dict):
+            continue
+        msg = v.get("msg") or v.get("message") or str(v)
+        findings.append({
+            "title": msg[:120],
+            "severity": "Medium" if v.get("OSVDB") or v.get("osvdb") else "Low",
+            "description": msg,
+            "url": v.get("url") or url,
+            "evidence": json.dumps(v)[:1500],
+            "impact": "Возможная ошибка конфигурации / устаревший софт.",
+            "remediation": "Проверьте находку вручную и обновите ПО.",
+            "tool": "nikto",
+            "status": "potential",
+        })
+    # plaintext fallback
+    if not findings:
+        for line in (out + "\n" + err).splitlines():
+            if line.strip().startswith("+") and "Target" not in line:
+                findings.append({
+                    "title": line.strip("+ ").strip()[:120],
+                    "severity": "Low",
+                    "description": line.strip(),
+                    "url": url,
+                    "evidence": line.strip(),
+                    "impact": "Находка Nikto (требует проверки).",
+                    "remediation": "Проверьте вручную.",
+                    "tool": "nikto",
+                    "status": "potential",
+                })
+    return ToolResult("nikto", code == 0 or bool(findings), findings, out or err, err if code != 0 and not findings else "")
+
+
+async def scan_testssl(url: str, timeout: int) -> ToolResult:
+    host = host_of(url)
+    p = urlparse(url)
+    if p.scheme != "https" and (p.port or 443) != 443:
+        # only meaningful for TLS
+        port = p.port or 443
+    else:
+        port = p.port or 443
+    if p.scheme == "http" and not p.port:
+        return ToolResult("testssl", True, [{
+            "title": "TLS-проверка пропущена",
+            "severity": "Informational",
+            "description": "Цель на HTTP без TLS — testssl не запускался.",
+            "url": url,
+            "evidence": "",
+            "impact": "",
+            "remediation": "Включите HTTPS.",
+            "tool": "testssl",
+            "status": "confirmed",
+        }], "")
+    out_json = tempfile.NamedTemporaryFile(delete=False, suffix=".json")
+    out_json.close()
+    argv = [
+        TOOL_PATHS["testssl"], "--fast", "--quiet", "--warnings", "off",
+        "--jsonfile", out_json.name,
+        f"{host}:{port}",
+    ]
+    code, out, err = await run_cmd(argv, timeout)
+    findings = []
+    try:
+        raw = Path(out_json.name).read_text(encoding="utf-8", errors="replace")
+        data = json.loads(raw) if raw.strip() else []
+    except Exception:
+        data = []
+        raw = ""
+    finally:
+        try:
+            os.unlink(out_json.name)
+        except OSError:
+            pass
+    interesting = {
+        "BREACH", "BEAST", "CRIME", "POODLE", "FREAK", "LOGJAM", "SWEET32",
+        "ROBOT", "HEARTBLEED", "CCS", "TICKETBLEED", "DROWN",
+        "cert_expirationStatus", "cert_trust", "protocol_ssl2", "protocol_ssl3",
+        "protocol_tls1", "cipherlist_NULL", "cipherlist_aNULL", "cipherlist_EXPORT",
+        "cipherlist_LOW", "HSTS", "security_headers",
+    }
+    if isinstance(data, list):
+        for item in data:
+            if not isinstance(item, dict):
+                continue
+            iid = item.get("id") or ""
+            severity = (item.get("severity") or "INFO").upper()
+            sev_map = {
+                "CRITICAL": "Critical", "HIGH": "High", "MEDIUM": "Medium",
+                "LOW": "Low", "WARN": "Medium", "OK": None, "INFO": "Informational",
+            }
+            sev = sev_map.get(severity)
+            if sev is None:
+                continue
+            if severity in ("OK",) or (severity == "INFO" and iid not in interesting and not iid.startswith("cert_")):
+                continue
+            findings.append({
+                "title": f"TLS: {iid or item.get('finding', 'issue')}",
+                "severity": sev,
+                "description": str(item.get("finding") or item.get("cve") or iid),
+                "url": f"https://{host}:{port}",
+                "evidence": json.dumps(item)[:1500],
+                "impact": "Ослабление TLS может привести к перехвату трафика.",
+                "remediation": "Отключите устаревшие протоколы/шифры; обновите сертификат.",
+                "tool": "testssl",
+                "status": "confirmed" if sev in ("Critical", "High") else "potential",
+            })
+    return ToolResult("testssl", True, findings, raw or out or err)
+
+
+async def scan_cors(url: str, timeout: int) -> ToolResult:
+    findings = []
+    evil = "https://evil.example"
+    argv = [
+        TOOL_PATHS["curl"], "-sSI", "-H", f"Origin: {evil}",
+        "--max-time", "10", url,
+    ]
+    code, out, err = await run_cmd(argv, timeout)
+    acao = re.search(r"(?im)^access-control-allow-origin:\s*(.+)$", out)
+    acac = re.search(r"(?im)^access-control-allow-credentials:\s*(.+)$", out)
+    if acao:
+        origin_val = acao.group(1).strip()
+        creds = (acac.group(1).strip().lower() == "true") if acac else False
+        if origin_val == "*" and creds:
+            findings.append({
+                "title": "Опасная CORS-конфигурация (* + credentials)",
+                "severity": "High",
+                "description": "Allow-Origin: * вместе с Allow-Credentials: true.",
+                "url": url,
+                "evidence": acao.group(0) + ("\n" + acac.group(0) if acac else ""),
+                "impact": "Браузерные атаки могут читать ответы API.",
+                "remediation": "Укажите явный Origin, не сочетайте * с credentials.",
+                "tool": "cors",
+                "status": "confirmed",
+            })
+        elif origin_val == evil or origin_val == "*":
+            findings.append({
+                "title": "Слабая CORS-политика",
+                "severity": "Medium" if origin_val == evil else "Low",
+                "description": f"ACAOrigin отражает/разрешает: {origin_val}",
+                "url": url,
+                "evidence": acao.group(0),
+                "impact": "Чужие сайты могут читать ответы при наличии credentials.",
+                "remediation": "Ограничьте Allow-Origin доверенными доменами.",
+                "tool": "cors",
+                "status": "potential",
+            })
+    return ToolResult("cors", True, findings, out)
+
+
+def steps_for_mode(mode: str) -> list[tuple[str, str, str]]:
+    """Return list of (step_name_ru, tool_id, tool_ru_explain)."""
+    basic = [
+        ("HTTP-заголовки безопасности", "headers", "Проверяю обязательные security-заголовки ответа"),
+        ("Доступность и TLS-метаданные", "httpx", "Снимаю статус, title, технологии через httpx"),
+        ("Открытые порты", "nmap", "Сканирую популярные TCP-порты (connect-scan)"),
+        ("Чувствительные пути", "paths", "Проверяю .git, .env, бэкапы и служебные URL"),
+        ("CORS", "cors", "Проверяю заголовки Cross-Origin"),
+        ("Fingerprint стека", "whatweb", "Определяю CMS/фреймворки WhatWeb"),
+    ]
+    advanced = basic + [
+        ("Обход сайта", "katana", "Собираю карту URL (crawl)"),
+        ("Известные уязвимости", "nuclei", "Гоняю шаблоны Nuclei (без intrusive)"),
+        ("TLS/SSL", "testssl", "Проверяю протоколы и шифры TLS"),
+    ]
+    deep = advanced + [
+        ("Веб-сервер (Nikto)", "nikto", "Ищу типичные ошибки конфигурации Nikto"),
+        ("Nuclei расширенный", "nuclei_deep", "Дополнительные шаблоны Nuclei"),
+        ("Порты подробно", "nmap_deep", "Расширенное сканирование портов"),
+    ]
+    if mode == "basic":
+        return basic
+    if mode == "advanced":
+        return advanced
+    return deep
+
+
+async def run_tool(tool_id: str, url: str, timeout: int) -> ToolResult:
+    if tool_id == "headers":
+        return await scan_http_headers(url, timeout)
+    if tool_id == "httpx":
+        return await scan_httpx(url, timeout)
+    if tool_id == "nmap":
+        return await scan_nmap(url, timeout, deep=False)
+    if tool_id == "nmap_deep":
+        return await scan_nmap(url, timeout, deep=True)
+    if tool_id == "paths":
+        return await scan_sensitive_paths(url, timeout)
+    if tool_id == "cors":
+        return await scan_cors(url, timeout)
+    if tool_id == "whatweb":
+        return await scan_whatweb(url, timeout)
+    if tool_id == "katana":
+        return await scan_katana(url, timeout)
+    if tool_id == "nuclei":
+        return await scan_nuclei(url, timeout, "advanced")
+    if tool_id == "nuclei_deep":
+        return await scan_nuclei(url, timeout, "deep")
+    if tool_id == "nikto":
+        return await scan_nikto(url, timeout)
+    if tool_id == "testssl":
+        return await scan_testssl(url, timeout)
+    return ToolResult(tool_id, False, [], "", f"unknown tool {tool_id}")
