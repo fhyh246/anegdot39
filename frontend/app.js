@@ -1,0 +1,494 @@
+const state = {
+  token: localStorage.getItem("bbs_token") || "",
+  user: null,
+  tab: "dash",
+  mode: "basic",
+  currentScan: null,
+  es: null,
+};
+
+const $ = (sel, el = document) => el.querySelector(sel);
+const $$ = (sel, el = document) => [...el.querySelectorAll(sel)];
+
+const MODE_RU = { basic: "Базовый", advanced: "Расширенный", deep: "Глубокий" };
+const STATUS_RU = {
+  queued: "В очереди", running: "Идёт", done: "Готово",
+  error: "Ошибка", canceled: "Отменено", pending: "Ждёт",
+  skipped: "Пропуск",
+};
+const SEV_RU = {
+  Critical: "Критический", High: "Высокий", Medium: "Средний",
+  Low: "Низкий", Informational: "Инфо",
+};
+
+async function api(path, opts = {}) {
+  const headers = Object.assign({ "Content-Type": "application/json" }, opts.headers || {});
+  if (state.token) headers.Authorization = `Bearer ${state.token}`;
+  const res = await fetch(path, { ...opts, headers });
+  if (res.status === 401) {
+    logout(false);
+    throw new Error("Требуется вход");
+  }
+  const text = await res.text();
+  let data = null;
+  try { data = text ? JSON.parse(text) : null; } catch { data = text; }
+  if (!res.ok) throw new Error((data && data.detail) || res.statusText || "Ошибка");
+  return data;
+}
+
+function showLogin() {
+  $("#view-login").classList.add("active");
+  $("#topbar").hidden = true;
+  $("#main").hidden = true;
+  $("#tabbar").hidden = true;
+}
+
+function showApp() {
+  $("#view-login").classList.remove("active");
+  $("#topbar").hidden = false;
+  $("#main").hidden = false;
+  $("#tabbar").hidden = false;
+  setTab(state.tab);
+}
+
+function logout(callApi = true) {
+  if (callApi && state.token) api("/api/logout", { method: "POST" }).catch(() => {});
+  state.token = "";
+  localStorage.removeItem("bbs_token");
+  if (state.es) { state.es.close(); state.es = null; }
+  showLogin();
+}
+
+$("#login-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const err = $("#login-error");
+  err.hidden = true;
+  try {
+    const data = await api("/api/login", {
+      method: "POST",
+      body: JSON.stringify({
+        username: $("#login-user").value.trim(),
+        password: $("#login-pass").value,
+      }),
+    });
+    state.token = data.token;
+    localStorage.setItem("bbs_token", data.token);
+    state.user = data.username;
+    showApp();
+  } catch (ex) {
+    err.textContent = ex.message;
+    err.hidden = false;
+  }
+});
+
+$("#btn-logout").addEventListener("click", () => logout(true));
+
+$$("#tabbar .tab").forEach((btn) => {
+  btn.addEventListener("click", () => setTab(btn.dataset.tab));
+});
+
+function setTab(tab) {
+  state.tab = tab;
+  $$("#tabbar .tab").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
+  $$("#main .view").forEach((v) => v.classList.remove("active"));
+  const map = {
+    dash: "view-dash",
+    new: "view-new",
+    history: "view-history",
+    report: "view-report",
+    server: "view-server",
+    settings: "view-settings",
+  };
+  const id = map[tab] || "view-dash";
+  $(`#${id}`).classList.add("active");
+  if (tab === "dash") renderDash();
+  if (tab === "new") renderNew();
+  if (tab === "history") renderHistory();
+  if (tab === "server") renderServer();
+  if (tab === "settings") renderSettings();
+}
+
+async function renderDash() {
+  const el = $("#view-dash");
+  el.innerHTML = "<h2>Дашборд</h2><p class='muted'>Загрузка…</p>";
+  try {
+    const d = await api("/api/dashboard");
+    el.innerHTML = `
+      <h2>Дашборд</h2>
+      <div class="cards">
+        <div class="card"><div class="num">${d.sites_scanned}</div><div class="lbl">Проверок</div></div>
+        <div class="card"><div class="num">${d.findings_total}</div><div class="lbl">Находок</div></div>
+        <div class="card"><div class="num">${d.critical_high}</div><div class="lbl">Critical / High</div></div>
+        <div class="card"><div class="num">${d.server.active_scans}</div><div class="lbl">Активных</div></div>
+      </div>
+      <h3 style="margin-top:18px">Сейчас</h3>
+      <div class="list" id="dash-active"></div>
+      <h3 style="margin-top:18px">Последние</h3>
+      <div class="list" id="dash-recent"></div>
+    `;
+    const act = $("#dash-active");
+    if (!d.active.length) act.innerHTML = "<p class='muted'>Нет активных сканов</p>";
+    else act.innerHTML = d.active.map(scanItem).join("");
+    $("#dash-recent").innerHTML = d.recent.map(scanItem).join("") || "<p class='muted'>Пока пусто</p>";
+    $$("#dash-active .item, #dash-recent .item").forEach(bindScanOpen);
+  } catch (ex) {
+    el.innerHTML = `<h2>Дашборд</h2><p class="error">${ex.message}</p>`;
+  }
+}
+
+function scanItem(s) {
+  return `<div class="item" data-id="${s.id}">
+    <div>
+      <div class="title">${escapeHtml(s.target_url)}</div>
+      <div class="sub">${MODE_RU[s.mode] || s.mode} · ${fmtDate(s.started_at)} · #${s.id}</div>
+    </div>
+    <span class="badge ${s.status}">${STATUS_RU[s.status] || s.status}</span>
+  </div>`;
+}
+
+function bindScanOpen(node) {
+  node.addEventListener("click", () => openScan(Number(node.dataset.id)));
+}
+
+function renderNew() {
+  const el = $("#view-new");
+  if (state.currentScan && ["queued", "running"].includes(state.currentScan.status)) {
+    renderLive(el, state.currentScan.id);
+    return;
+  }
+  el.innerHTML = `
+    <h2>Новое сканирование</h2>
+    <label>URL сайта
+      <input id="scan-url" placeholder="https://example.com" inputmode="url"/>
+    </label>
+    <div class="modes">
+      ${modeCard("basic", "Базовый", "Быстро: заголовки, порты, чувствительные пути, fingerprint. Обычно несколько минут.")}
+      ${modeCard("advanced", "Расширенный", "Базовый + crawl, Nuclei, TLS. Глубже, дольше.")}
+      ${modeCard("deep", "Глубокий", "Максимум: Nikto, расширенные шаблоны и порты. Есть лимиты времени и нагрузки.")}
+    </div>
+    <p class="muted" id="eta-hint">Оценка времени появится после первых сканов.</p>
+    <button class="btn primary" id="btn-start">Запустить</button>
+    <p id="scan-error" class="error" hidden></p>
+    <p class="muted" style="margin-top:12px">Сканируются только домены из белого списка (Настройки).</p>
+  `;
+  $$(".mode").forEach((m) => {
+    m.classList.toggle("active", m.dataset.mode === state.mode);
+    m.addEventListener("click", () => {
+      state.mode = m.dataset.mode;
+      $$(".mode").forEach((x) => x.classList.toggle("active", x.dataset.mode === state.mode));
+    });
+  });
+  $("#btn-start").addEventListener("click", startScan);
+}
+
+function modeCard(id, title, desc) {
+  return `<button type="button" class="mode ${state.mode === id ? "active" : ""}" data-mode="${id}">
+    <strong>${title}</strong><span class="muted">${desc}</span></button>`;
+}
+
+async function startScan() {
+  const err = $("#scan-error");
+  err.hidden = true;
+  const url = $("#scan-url").value.trim();
+  try {
+    const data = await api("/api/scans", {
+      method: "POST",
+      body: JSON.stringify({ url, mode: state.mode }),
+    });
+    state.currentScan = { id: data.id, status: "queued" };
+    renderLive($("#view-new"), data.id);
+  } catch (ex) {
+    err.textContent = ex.message;
+    err.hidden = false;
+  }
+}
+
+function renderLive(el, scanId) {
+  el.innerHTML = `
+    <h2>Сканирование #${scanId}</h2>
+    <div class="progress-wrap">
+      <div style="display:flex;justify-content:space-between;margin-bottom:6px">
+        <span id="live-step" class="muted">Подготовка…</span>
+        <span id="live-pct">0%</span>
+      </div>
+      <div class="bar"><i id="live-bar"></i></div>
+      <p id="live-eta" class="muted" style="margin-top:8px"></p>
+      <p id="live-tool" style="margin-top:6px"></p>
+    </div>
+    <div class="row">
+      <button class="btn secondary" id="btn-cancel">Отменить</button>
+      <button class="btn secondary" id="btn-open-report" hidden>Отчёт</button>
+    </div>
+    <h3>Этапы</h3>
+    <ul class="steps" id="live-steps"></ul>
+    <h3>Живой лог</h3>
+    <div class="log" id="live-log"></div>
+    <h3>Находки <span id="live-fc" class="muted"></span></h3>
+    <div id="live-findings"></div>
+  `;
+  $("#btn-cancel").addEventListener("click", async () => {
+    await api(`/api/scans/${scanId}/cancel`, { method: "POST" });
+  });
+  $("#btn-open-report").addEventListener("click", () => openScan(scanId));
+  attachSSE(scanId);
+}
+
+function attachSSE(scanId) {
+  if (state.es) state.es.close();
+  const es = new EventSource(`/api/scans/${scanId}/events?token=${encodeURIComponent(state.token)}`);
+  state.es = es;
+  const logEl = () => $("#live-log");
+  es.addEventListener("update", (ev) => {
+    const data = JSON.parse(ev.data);
+    const s = data.scan;
+    state.currentScan = s;
+    if (!$("#live-bar")) return;
+    $("#live-bar").style.width = `${s.progress || 0}%`;
+    $("#live-pct").textContent = `${s.progress || 0}%`;
+    $("#live-step").textContent = s.current_step || STATUS_RU[s.status] || s.status;
+    if (s.current_tool_ru) {
+      $("#live-tool").textContent = `Сейчас: ${s.current_tool_ru}`;
+    }
+    if (s.eta_seconds && s.status === "running") {
+      const left = Math.max(0, s.eta_seconds - estimateElapsed(s));
+      $("#live-eta").textContent = `Оценка остатка ≈ ${fmtSec(left)} (по истории режима)`;
+    } else {
+      $("#live-eta").textContent = "";
+    }
+    if (data.steps) {
+      $("#live-steps").innerHTML = data.steps.map((st) => `
+        <li><span class="dot ${st.status}"></span>
+          <div><div>${escapeHtml(st.name)}</div>
+          <div class="muted">${STATUS_RU[st.status] || st.status} · ${escapeHtml(st.tool)}</div></div>
+        </li>`).join("");
+    }
+    if (data.logs && data.logs.length && logEl()) {
+      logEl().textContent += data.logs.map((l) => `${fmtTime(l.ts)}  ${l.message}`).join("\n") + "\n";
+      logEl().scrollTop = logEl().scrollHeight;
+    }
+    if (data.findings && data.findings.length) {
+      const box = $("#live-findings");
+      box.insertAdjacentHTML("afterbegin", data.findings.map(findingCard).join(""));
+    }
+    if (typeof data.findings_total === "number") {
+      $("#live-fc").textContent = `(${data.findings_total})`;
+    }
+    if (["done", "error", "canceled"].includes(s.status)) {
+      $("#btn-cancel").hidden = true;
+      $("#btn-open-report").hidden = false;
+    }
+  });
+  es.addEventListener("done", () => { es.close(); state.es = null; });
+  es.onerror = () => {};
+}
+
+function estimateElapsed(s) {
+  if (!s.started_at) return 0;
+  return Math.floor((Date.now() - Date.parse(s.started_at)) / 1000);
+}
+
+async function renderHistory() {
+  const el = $("#view-history");
+  el.innerHTML = "<h2>История</h2><p class='muted'>Загрузка…</p>";
+  try {
+    const scans = await api("/api/scans");
+    el.innerHTML = `<h2>История</h2><div class="list">${scans.map(scanItem).join("") || "<p class='muted'>Пока пусто</p>"}</div>`;
+    $$("#view-history .item").forEach(bindScanOpen);
+  } catch (ex) {
+    el.innerHTML = `<h2>История</h2><p class="error">${ex.message}</p>`;
+  }
+}
+
+async function openScan(id) {
+  state.tab = "report";
+  $$("#tabbar .tab").forEach((b) => b.classList.remove("active"));
+  $$("#main .view").forEach((v) => v.classList.remove("active"));
+  $("#view-report").classList.add("active");
+  const el = $("#view-report");
+  el.innerHTML = "<h2>Отчёт</h2><p class='muted'>Загрузка…</p>";
+  try {
+    const data = await api(`/api/scans/${id}`);
+    const s = data.scan;
+    if (["queued", "running"].includes(s.status)) {
+      state.currentScan = s;
+      setTab("new");
+      renderLive($("#view-new"), id);
+      return;
+    }
+    let summary = {};
+    try { summary = JSON.parse(s.summary_json || "{}"); } catch {}
+    el.innerHTML = `
+      <h2>Отчёт #${id}</h2>
+      <p class="muted">${escapeHtml(s.target_url)}<br/>
+      ${MODE_RU[s.mode] || s.mode} · ${STATUS_RU[s.status] || s.status} · ${summary.duration_seconds || "—"} с</p>
+      <div class="row">
+        <a class="btn secondary" href="/api/scans/${id}/report.html" target="_blank">HTML</a>
+        <a class="btn secondary" href="/api/scans/${id}/report.pdf" target="_blank">PDF</a>
+      </div>
+      <div class="cards" style="margin:12px 0">
+        <div class="card"><div class="num">${(summary.by_severity||{}).Critical||0}</div><div class="lbl">Critical</div></div>
+        <div class="card"><div class="num">${(summary.by_severity||{}).High||0}</div><div class="lbl">High</div></div>
+        <div class="card"><div class="num">${(summary.by_severity||{}).Medium||0}</div><div class="lbl">Medium</div></div>
+        <div class="card"><div class="num">${data.findings.length}</div><div class="lbl">Всего</div></div>
+      </div>
+      <div>${data.findings.map(findingCard).join("") || "<p class='muted'>Находок нет</p>"}</div>
+    `;
+    // auth headers for report links: open via fetch blob for token
+    $$("#view-report a.btn").forEach((a) => {
+      a.addEventListener("click", async (ev) => {
+        ev.preventDefault();
+        const res = await fetch(a.href, { headers: { Authorization: `Bearer ${state.token}` } });
+        const blob = await res.blob();
+        const url = URL.createObjectURL(blob);
+        window.open(url, "_blank");
+      });
+    });
+  } catch (ex) {
+    el.innerHTML = `<h2>Отчёт</h2><p class="error">${ex.message}</p>`;
+  }
+}
+
+function findingCard(f) {
+  return `<article class="finding">
+    <span class="badge ${f.severity}">${SEV_RU[f.severity] || f.severity}</span>
+    <span class="badge">${escapeHtml(f.status || "")}</span>
+    <h4>${escapeHtml(f.title)}</h4>
+    <p class="muted">${escapeHtml(f.description || "")}</p>
+    <p><small>URL: ${escapeHtml(f.url || "")}<br/>Инструмент: ${escapeHtml(f.tool || "")}</small></p>
+    ${f.remediation ? `<p><strong>Как исправить:</strong> ${escapeHtml(f.remediation)}</p>` : ""}
+  </article>`;
+}
+
+async function renderServer() {
+  const el = $("#view-server");
+  el.innerHTML = "<h2>Сервер</h2><p class='muted'>Загрузка…</p>";
+  try {
+    const d = await api("/api/dashboard");
+    const tools = Object.entries(d.tools || {}).map(([k, v]) =>
+      `<div class="tool-pill ${v ? "ok" : "bad"}">${k}</div>`).join("");
+    el.innerHTML = `
+      <h2>Состояние сервера</h2>
+      <div class="cards">
+        <div class="card"><div class="num">${(d.server.load||[])[0]?.toFixed?.(2) ?? "—"}</div><div class="lbl">Load 1m</div></div>
+        <div class="card"><div class="num">${d.server.memory?.available_mb ?? "—"}</div><div class="lbl">RAM своб., МБ</div></div>
+        <div class="card"><div class="num">${d.server.active_scans}</div><div class="lbl">Активных сканов</div></div>
+        <div class="card"><div class="num">${d.server.queue_size}</div><div class="lbl">В очереди</div></div>
+      </div>
+      <h3 style="margin-top:16px">Инструменты</h3>
+      <div class="tool-grid">${tools}</div>
+    `;
+  } catch (ex) {
+    el.innerHTML = `<h2>Сервер</h2><p class="error">${ex.message}</p>`;
+  }
+}
+
+async function renderSettings() {
+  const el = $("#view-settings");
+  el.innerHTML = "<h2>Настройки</h2><p class='muted'>Загрузка…</p>";
+  try {
+    const list = await api("/api/allowlist");
+    el.innerHTML = `
+      <h2>Настройки</h2>
+      <h3>Белый список целей</h3>
+      <p class="muted">Сканировать можно только эти домены (и их поддомены).</p>
+      <div class="list" id="allow-list">
+        ${list.map((a) => `<div class="item" data-id="${a.id}">
+          <div><div class="title">${escapeHtml(a.host)}</div>
+          <div class="sub">${escapeHtml(a.note || "")}</div></div>
+          <button class="btn danger btn-del">Удалить</button>
+        </div>`).join("") || "<p class='muted'>Список пуст</p>"}
+      </div>
+      <label>Добавить домен
+        <input id="allow-host" placeholder="example.com"/>
+      </label>
+      <label>Заметка
+        <input id="allow-note" placeholder="мой прод-сайт"/>
+      </label>
+      <button class="btn primary" id="btn-allow">Добавить</button>
+      <p id="allow-err" class="error" hidden></p>
+      <h3 style="margin-top:22px">Сменить пароль</h3>
+      <label>Текущий<input id="pw-cur" type="password"/></label>
+      <label>Новый<input id="pw-new" type="password"/></label>
+      <button class="btn secondary" id="btn-pw">Сохранить пароль</button>
+      <p id="pw-msg" class="muted"></p>
+      <h3 style="margin-top:22px">Отчёты</h3>
+      <p class="muted">Откройте любой скан в Истории — там HTML и PDF.</p>
+    `;
+    $("#btn-allow").addEventListener("click", async () => {
+      const err = $("#allow-err");
+      err.hidden = true;
+      try {
+        await api("/api/allowlist", {
+          method: "POST",
+          body: JSON.stringify({
+            host: $("#allow-host").value.trim(),
+            note: $("#allow-note").value.trim(),
+          }),
+        });
+        renderSettings();
+      } catch (ex) {
+        err.textContent = ex.message;
+        err.hidden = false;
+      }
+    });
+    $$("#allow-list .btn-del").forEach((btn) => {
+      btn.addEventListener("click", async (ev) => {
+        ev.stopPropagation();
+        const id = btn.closest(".item").dataset.id;
+        await api(`/api/allowlist/${id}`, { method: "DELETE" });
+        renderSettings();
+      });
+    });
+    $("#btn-pw").addEventListener("click", async () => {
+      try {
+        await api("/api/password", {
+          method: "POST",
+          body: JSON.stringify({
+            current_password: $("#pw-cur").value,
+            new_password: $("#pw-new").value,
+          }),
+        });
+        $("#pw-msg").textContent = "Пароль обновлён";
+      } catch (ex) {
+        $("#pw-msg").textContent = ex.message;
+      }
+    });
+  } catch (ex) {
+    el.innerHTML = `<h2>Настройки</h2><p class="error">${ex.message}</p>`;
+  }
+}
+
+function escapeHtml(s) {
+  return String(s ?? "").replace(/[&<>"']/g, (c) => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+  })[c]);
+}
+function fmtDate(iso) {
+  if (!iso) return "—";
+  try {
+    return new Date(iso).toLocaleString("ru-RU", { timeZone: "Europe/Kaliningrad" });
+  } catch { return iso; }
+}
+function fmtTime(iso) {
+  if (!iso) return "";
+  try {
+    return new Date(iso).toLocaleTimeString("ru-RU", { timeZone: "Europe/Kaliningrad", hour12: false });
+  } catch { return ""; }
+}
+function fmtSec(s) {
+  s = Math.max(0, Math.floor(s));
+  const m = Math.floor(s / 60);
+  const r = s % 60;
+  return m ? `${m} мин ${r} с` : `${r} с`;
+}
+
+(async function boot() {
+  if (!state.token) return showLogin();
+  try {
+    const me = await api("/api/me");
+    state.user = me.username;
+    showApp();
+  } catch {
+    showLogin();
+  }
+})();

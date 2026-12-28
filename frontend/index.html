@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/>
+  <meta name="apple-mobile-web-app-capable" content="yes"/>
+  <meta name="theme-color" content="#0b0d10"/>
+  <title>BLACKBOX SCANNER</title>
+  <link rel="stylesheet" href="/assets/style.css"/>
+</head>
+<body>
+  <div id="app">
+    <section id="view-login" class="view active">
+      <div class="login-card">
+        <div class="logo">⬡</div>
+        <h1>BLACKBOX SCANNER</h1>
+        <p class="muted">Лаборатория аудита ваших сайтов</p>
+        <form id="login-form">
+          <label>Логин<input id="login-user" autocomplete="username" value="admin"/></label>
+          <label>Пароль<input id="login-pass" type="password" autocomplete="current-password"/></label>
+          <button type="submit" class="btn primary">Войти</button>
+          <p id="login-error" class="error" hidden></p>
+        </form>
+      </div>
+    </section>
+
+    <header id="topbar" hidden>
+      <div class="brand">⬡ BLACKBOX</div>
+      <button id="btn-logout" class="btn ghost">Выйти</button>
+    </header>
+
+    <main id="main" hidden>
+      <section id="view-dash" class="view"></section>
+      <section id="view-new" class="view"></section>
+      <section id="view-history" class="view"></section>
+      <section id="view-report" class="view"></section>
+      <section id="view-server" class="view"></section>
+      <section id="view-settings" class="view"></section>
+    </main>
+
+    <nav id="tabbar" hidden>
+      <button data-tab="dash" class="tab active"><span>📊</span>Дашборд</button>
+      <button data-tab="new" class="tab"><span>▶</span>Скан</button>
+      <button data-tab="history" class="tab"><span>🕐</span>История</button>
+      <button data-tab="server" class="tab"><span>🖥</span>Сервер</button>
+      <button data-tab="settings" class="tab"><span>⚙</span>Ещё</button>
+    </nav>
+  </div>
+  <script src="/assets/app.js"></script>
+</body>
+</html>
