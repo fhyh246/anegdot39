@@ -21,7 +21,12 @@ TOOL_PATHS = {
     "testssl": shutil.which("testssl.sh") or "/usr/local/bin/testssl.sh",
     "ffuf": shutil.which("ffuf") or "/usr/local/bin/ffuf",
     "curl": shutil.which("curl") or "/usr/bin/curl",
+    "zap": shutil.which("zap.sh") or "/usr/local/bin/zap.sh",
+    "dalfox": shutil.which("dalfox") or "/usr/local/bin/dalfox",
 }
+
+WORDLIST = Path("/workspace/tools/wordlists/common.txt")
+ZAP_HOME = Path("/workspace/blackbox-scanner/data/zap-home")
 
 
 @dataclass
@@ -471,14 +476,20 @@ async def scan_nuclei(url: str, timeout: int, intensity: str = "basic") -> ToolR
     argv = [
         TOOL_PATHS["nuclei"], "-u", url, "-jsonl", "-silent", "-nc",
         "-severity", sev,
-        "-rate-limit", "50",
-        "-c", "15",
-        "-timeout", "8",
+        "-rate-limit", "80" if intensity == "deep" else "50",
+        "-c", "25" if intensity == "deep" else "15",
+        "-timeout", "10",
         "-retries", "1",
     ]
-    # exclude intrusive for basic/advanced
-    if intensity != "deep":
+    if intensity == "basic":
+        argv += ["-tags", "cve,misconfig,exposure,xss,sqli,ssrf,rce,lfi,traversal"]
         argv += ["-exclude-tags", "intrusive,dos,fuzz"]
+    elif intensity == "advanced":
+        argv += ["-tags", "cve,misconfig,exposure,xss,sqli,ssrf,rce,lfi,traversal,takeover,default-login"]
+        argv += ["-exclude-tags", "intrusive,dos"]
+    else:
+        # deep: broad coverage, still skip pure DoS
+        argv += ["-exclude-tags", "dos"]
     code, out, err = await run_cmd(argv, timeout)
     findings = []
     for line in out.splitlines():
@@ -613,21 +624,37 @@ async def scan_testssl(url: str, timeout: int) -> ToolResult:
         "protocol_tls1", "cipherlist_NULL", "cipherlist_aNULL", "cipherlist_EXPORT",
         "cipherlist_LOW", "HSTS", "security_headers",
     }
+    noise_ids = {
+        "engine_problem", "cmdline_fast_depreciation", "FS_KEMs", "cert_keyUsage",
+        "cert_extKeyUsage", "cert_serialNumber", "cert_fingerprintSHA1",
+        "cert_fingerprintSHA256", "cert_subjectAltName", "cert_commonName",
+        "cert_caIssuers", "cert_crlDistributionPoints", "cert_ocspURL",
+        "overall_grade", "final_score", "rating", "rating_specs", "rating_short",
+        "cipher-tls1_2_xAES", "cipher-tls1_3", "TLS13_tick_lifetime",
+    }
     if isinstance(data, list):
         for item in data:
             if not isinstance(item, dict):
                 continue
             iid = item.get("id") or ""
             severity = (item.get("severity") or "INFO").upper()
+            finding_txt = str(item.get("finding") or "")
+            if severity in ("OK",):
+                continue
+            if iid in noise_ids or iid.startswith("cipher_order") or iid.startswith("cipher-"):
+                continue
+            if "not vulnerable" in finding_txt.lower() or finding_txt.lower() in ("ok", "passed", "offered", "not offered"):
+                continue
             sev_map = {
                 "CRITICAL": "Critical", "HIGH": "High", "MEDIUM": "Medium",
-                "LOW": "Low", "WARN": "Medium", "OK": None, "INFO": "Informational",
+                "LOW": "Low", "WARN": "Low", "INFO": "Informational",
             }
             sev = sev_map.get(severity)
             if sev is None:
                 continue
-            if severity in ("OK",) or (severity == "INFO" and iid not in interesting and not iid.startswith("cert_")):
-                continue
+            if severity in ("WARN", "INFO") and iid not in interesting:
+                if not (severity == "WARN" and ("expire" in finding_txt.lower() or "weak" in finding_txt.lower() or "legacy" in finding_txt.lower())):
+                    continue
             findings.append({
                 "title": f"TLS: {iid or item.get('finding', 'issue')}",
                 "severity": sev,
@@ -682,6 +709,214 @@ async def scan_cors(url: str, timeout: int) -> ToolResult:
     return ToolResult("cors", True, findings, out)
 
 
+
+async def scan_ffuf(url: str, timeout: int) -> ToolResult:
+    """Directory/file discovery with ffuf against a fixed wordlist."""
+    if not tool_available("ffuf"):
+        return ToolResult("ffuf", False, [], "", "ffuf not installed")
+    if not WORDLIST.exists():
+        return ToolResult("ffuf", False, [], "", f"wordlist missing: {WORDLIST}")
+    target = base_url(url).rstrip("/") + "/FUZZ"
+    out_file = Path(tempfile.mkdtemp(prefix="ffuf_")) / "out.json"
+    argv = [
+        TOOL_PATHS["ffuf"],
+        "-u", target,
+        "-w", str(WORDLIST),
+        "-mc", "200,201,202,204,301,302,307,401,403",
+        "-fc", "404",
+        "-t", "40",
+        "-timeout", "8",
+        "-rate", "80",
+        "-of", "json",
+        "-o", str(out_file),
+        "-s",
+    ]
+    code, out, err = await run_cmd(argv, timeout)
+    findings: list[dict] = []
+    results = []
+    if out_file.exists():
+        try:
+            data = json.loads(out_file.read_text() or "{}")
+            results = data.get("results") or []
+        except json.JSONDecodeError:
+            results = []
+    interesting = []
+    for r in results:
+        status = r.get("status")
+        path = r.get("input", {}).get("FUZZ") or r.get("url") or ""
+        full = r.get("url") or (base_url(url).rstrip("/") + "/" + str(path).lstrip("/"))
+        length = r.get("length") or 0
+        if status in (401, 403) or re.search(
+            r"(admin|login|api|backup|config|\.git|\.env|phpinfo|swagger|graphql|debug|console|wp-)",
+            str(path),
+            re.I,
+        ):
+            interesting.append((status, full, length, path))
+        elif status in (200, 201, 204) and length and length > 0:
+            interesting.append((status, full, length, path))
+    # Cap noise: prefer interesting, then first hits
+    interesting = interesting[:40]
+    if interesting:
+        findings.append({
+            "title": f"Обнаружено путей при переборе: {len(interesting)}",
+            "severity": "Informational",
+            "description": "ffuf нашёл отвечающие пути (первые 25):\n" + "\n".join(
+                f"[{s}] {u} ({ln}b)" for s, u, ln, _ in interesting[:25]
+            ),
+            "url": url,
+            "evidence": "\n".join(f"{s} {u}" for s, u, _, _ in interesting[:40]),
+            "impact": "Расширяет поверхность атаки: скрытые панели, API, бэкапы.",
+            "remediation": "Закройте лишние пути, потребуйте авторизацию, отключите листинг.",
+            "tool": "ffuf",
+            "status": "confirmed",
+        })
+        for status, full, length, path in interesting[:20]:
+            sev = "Medium" if status in (200, 201) and re.search(
+                r"(admin|backup|\.git|\.env|phpinfo|config|debug)", str(path), re.I
+            ) else ("Low" if status in (401, 403) or re.search(r"(login|api|swagger)", str(path), re.I) else "Informational")
+            findings.append({
+                "title": f"Путь отвечает: /{str(path).lstrip('/')}",
+                "severity": sev,
+                "description": f"HTTP {status}, размер {length} байт.",
+                "url": full,
+                "evidence": f"status={status} length={length}",
+                "impact": "Скрытый или служебный ресурс может быть доступен без нужной защиты.",
+                "remediation": "Проверьте авторизацию и необходимость публикации этого пути.",
+                "tool": "ffuf",
+                "status": "potential" if sev != "Informational" else "confirmed",
+            })
+    return ToolResult("ffuf", True, findings, out or err, err if code not in (0, 1) and not findings else "")
+
+
+_ZAP_RISK = {"0": "Informational", "1": "Low", "2": "Medium", "3": "High"}
+_ZAP_CONF = {"0": "potential", "1": "potential", "2": "confirmed", "3": "confirmed"}
+
+
+async def scan_zap(url: str, timeout: int, mode: str = "baseline") -> ToolResult:
+    """OWASP ZAP quick scan (spider + passive + limited active). Real tool, fixed argv."""
+    if not tool_available("zap"):
+        return ToolResult("zap", False, [], "", "OWASP ZAP not installed")
+    ZAP_HOME.mkdir(parents=True, exist_ok=True)
+    out_dir = Path(tempfile.mkdtemp(prefix="zap_"))
+    out_file = out_dir / "zap.json"
+    # Keep JVM modest; -silent skips update checks
+    argv = [
+        TOOL_PATHS["zap"],
+        "-cmd",
+        "-silent",
+        "-dir", str(ZAP_HOME),
+        "-quickurl", url,
+        "-quickout", str(out_file),
+    ]
+    # Leave headroom inside the given timeout
+    code, out, err = await run_cmd(argv, max(60, timeout), env={
+        "JAVA_OPTS": "-Xmx2048m",
+        "HOME": str(ZAP_HOME),
+    })
+    findings: list[dict] = []
+    if not out_file.exists():
+        return ToolResult("zap", False, [], out or err, err or "ZAP produced no report")
+    try:
+        data = json.loads(out_file.read_text() or "{}")
+    except json.JSONDecodeError:
+        return ToolResult("zap", False, [], out_file.read_text()[:2000], "bad ZAP JSON")
+    seen = set()
+    for site in data.get("site") or []:
+        for alert in site.get("alerts") or []:
+            risk = _ZAP_RISK.get(str(alert.get("riskcode", "0")), "Informational")
+            conf = _ZAP_CONF.get(str(alert.get("confidence", "1")), "potential")
+            name = alert.get("name") or alert.get("alert") or "ZAP alert"
+            key = (name, risk)
+            if key in seen:
+                continue
+            seen.add(key)
+            instances = alert.get("instances") or []
+            uris = [i.get("uri") for i in instances if i.get("uri")][:5]
+            evidence_bits = []
+            for i in instances[:3]:
+                bit = " | ".join(
+                    f"{k}={i.get(k)}" for k in ("method", "param", "attack", "evidence") if i.get(k)
+                )
+                if bit:
+                    evidence_bits.append(bit)
+            desc = re.sub(r"<[^>]+>", "", alert.get("desc") or "")[:1500]
+            solution = re.sub(r"<[^>]+>", "", alert.get("solution") or "")[:800]
+            findings.append({
+                "title": name,
+                "severity": risk,
+                "description": desc or name,
+                "url": (uris[0] if uris else url),
+                "evidence": (("URIs: " + ", ".join(uris) + "\n") if uris else "") + "\n".join(evidence_bits),
+                "impact": (alert.get("riskdesc") or risk)[:500],
+                "remediation": solution or "См. рекомендации OWASP ZAP для этого алерта.",
+                "tool": "zap",
+                "status": conf,
+            })
+    # Cap very noisy Informational in baseline
+    if mode == "baseline" and len(findings) > 40:
+        hi = [f for f in findings if f["severity"] in ("Critical", "High", "Medium")]
+        lo = [f for f in findings if f["severity"] not in ("Critical", "High", "Medium")][:15]
+        findings = hi + lo
+    return ToolResult("zap", True, findings, f"alerts={len(findings)}", err if code != 0 and not findings else "")
+
+
+async def scan_dalfox(url: str, timeout: int) -> ToolResult:
+    """Reflected XSS hunting with dalfox (pipeline against the URL)."""
+    if not tool_available("dalfox"):
+        return ToolResult("dalfox", False, [], "", "dalfox not installed")
+    argv = [
+        TOOL_PATHS["dalfox"], "url", url,
+        "--silence",
+        "--format", "json",
+        "--worker", "20",
+        "--delay", "100",
+        "--timeout", "8",
+        "--skip-bav",
+    ]
+    code, out, err = await run_cmd(argv, timeout)
+    findings: list[dict] = []
+    for line in (out or "").splitlines():
+        line = line.strip()
+        if not line.startswith("{"):
+            continue
+        try:
+            data = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        # dalfox v2 json lines vary; accept common shapes
+        payload = data.get("data") or data.get("payload") or data.get("param_value") or ""
+        param = data.get("param") or data.get("param_name") or ""
+        evidence = data.get("evidence") or data.get("message_str") or json.dumps(data)[:800]
+        found_url = data.get("url") or data.get("inject_type") and data.get("data") or url
+        findings.append({
+            "title": f"Возможный XSS" + (f" в параметре {param}" if param else ""),
+            "severity": "High",
+            "description": f"dalfox сообщил о отражённом XSS. Payload: {str(payload)[:300]}",
+            "url": found_url if isinstance(found_url, str) else url,
+            "evidence": str(evidence)[:1500],
+            "impact": "Кража сессии, подмена контента, действия от имени пользователя.",
+            "remediation": "Экранируйте вывод, используйте Content-Security-Policy, валидируйте вход.",
+            "tool": "dalfox",
+            "status": "potential",
+        })
+    # Also parse non-json summary lines like "[POC]"
+    if not findings:
+        for line in (out + "\n" + err).splitlines():
+            if "[POC]" in line or "reflected" in line.lower() or "vulnerable" in line.lower():
+                findings.append({
+                    "title": "Сигнал XSS от dalfox",
+                    "severity": "Medium",
+                    "description": line[:500],
+                    "url": url,
+                    "evidence": line[:1000],
+                    "impact": "Возможна отражённая XSS.",
+                    "remediation": "Проверьте параметр вручную и экранируйте вывод.",
+                    "tool": "dalfox",
+                    "status": "potential",
+                })
+    return ToolResult("dalfox", True, findings[:30], out or err, err if code not in (0, 1) and not findings else "")
+
+
 def steps_for_mode(mode: str) -> list[tuple[str, str, str]]:
     """Return list of (step_name_ru, tool_id, tool_ru_explain)."""
     basic = [
@@ -691,15 +926,19 @@ def steps_for_mode(mode: str) -> list[tuple[str, str, str]]:
         ("Чувствительные пути", "paths", "Проверяю .git, .env, бэкапы и служебные URL"),
         ("CORS", "cors", "Проверяю заголовки Cross-Origin"),
         ("Fingerprint стека", "whatweb", "Определяю CMS/фреймворки WhatWeb"),
+        ("Известные уязвимости", "nuclei_basic", "Гоняю Nuclei по CVE/XSS/SQLi (critical+high)"),
     ]
     advanced = basic + [
         ("Обход сайта", "katana", "Собираю карту URL (crawl)"),
-        ("Известные уязвимости", "nuclei", "Гоняю шаблоны Nuclei (без intrusive)"),
+        ("Перебор каталогов", "ffuf", "Ищу скрытые пути словарём ffuf"),
+        ("OWASP ZAP baseline", "zap", "Пассивный + быстрый активный скан ZAP"),
+        ("Известные уязвимости+", "nuclei", "Nuclei medium+ (без intrusive)"),
         ("TLS/SSL", "testssl", "Проверяю протоколы и шифры TLS"),
     ]
     deep = advanced + [
         ("Веб-сервер (Nikto)", "nikto", "Ищу типичные ошибки конфигурации Nikto"),
-        ("Nuclei расширенный", "nuclei_deep", "Дополнительные шаблоны Nuclei"),
+        ("Nuclei полный", "nuclei_deep", "Полный набор шаблонов Nuclei"),
+        ("XSS (dalfox)", "dalfox", "Ищу отражённый XSS"),
         ("Порты подробно", "nmap_deep", "Расширенное сканирование портов"),
     ]
     if mode == "basic":
@@ -726,6 +965,12 @@ async def run_tool(tool_id: str, url: str, timeout: int) -> ToolResult:
         return await scan_whatweb(url, timeout)
     if tool_id == "katana":
         return await scan_katana(url, timeout)
+    if tool_id == "ffuf":
+        return await scan_ffuf(url, timeout)
+    if tool_id == "zap":
+        return await scan_zap(url, timeout, mode="baseline")
+    if tool_id == "nuclei_basic":
+        return await scan_nuclei(url, timeout, "basic")
     if tool_id == "nuclei":
         return await scan_nuclei(url, timeout, "advanced")
     if tool_id == "nuclei_deep":
@@ -734,4 +979,6 @@ async def run_tool(tool_id: str, url: str, timeout: int) -> ToolResult:
         return await scan_nikto(url, timeout)
     if tool_id == "testssl":
         return await scan_testssl(url, timeout)
+    if tool_id == "dalfox":
+        return await scan_dalfox(url, timeout)
     return ToolResult(tool_id, False, [], "", f"unknown tool {tool_id}")

@@ -106,13 +106,19 @@ class ScanManager:
                 break
 
             # map tool availability
-            real_tool = tool_id.replace("_deep", "")
-            if real_tool == "paths":
+            real_tool = tool_id.replace("_deep", "").replace("_basic", "")
+            if real_tool in ("paths", "headers", "cors"):
                 avail = tool_available("curl")
-            elif real_tool in ("headers", "cors"):
-                avail = tool_available("curl")
+            elif real_tool.startswith("nuclei"):
+                avail = tool_available("nuclei")
+            elif real_tool.startswith("nmap"):
+                avail = tool_available("nmap")
+            elif real_tool == "zap":
+                avail = tool_available("zap")
+            elif real_tool == "testssl":
+                avail = tool_available("testssl")
             else:
-                avail = tool_available(real_tool if real_tool != "testssl" else "testssl")
+                avail = tool_available(real_tool)
 
             await db.update_scan(
                 scan_id,
