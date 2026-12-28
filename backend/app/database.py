@@ -291,7 +291,7 @@ class Database:
             )
             return [dict(r) for r in await cur.fetchall()]
 
-    async def add_finding(self, scan_id: int, finding: dict) -> None:
+    async def add_finding(self, scan_id: int, finding: dict) -> bool:
         async with self._conn() as db:
             await self._prepare(db)
             # simple dedupe by title+url+tool
@@ -300,7 +300,7 @@ class Database:
                 (scan_id, finding.get("title"), finding.get("url", ""), finding.get("tool", "")),
             )
             if await cur.fetchone():
-                return
+                return False
             await db.execute(
                 """INSERT INTO findings(
                     scan_id, title, severity, description, url, evidence,
@@ -321,6 +321,7 @@ class Database:
                 ),
             )
             await db.commit()
+            return True
 
     async def get_findings(self, scan_id: int) -> list[dict]:
         async with self._conn() as db:

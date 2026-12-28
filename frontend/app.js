@@ -219,15 +219,41 @@ function renderLive(el, scanId) {
       <button class="btn secondary" id="btn-cancel">Отменить</button>
       <button class="btn secondary" id="btn-open-report" hidden>Отчёт</button>
     </div>
+    <div class="sev-row" id="live-sev">
+      ${["Critical","High","Medium","Low","Informational"].map((k) =>
+        `<button type="button" class="sev-chip ${k}" data-sev="${k}"><b id="sev-${k}">0</b><span>${SEV_RU[k] || k}</span></button>`).join("")}
+    </div>
+    <div id="live-important-wrap" hidden>
+      <h3 class="imp-title">Важное прямо сейчас</h3>
+      <div id="live-important"></div>
+    </div>
+    <h3>Находки в прямом эфире <span id="live-fc" class="muted"></span></h3>
+    <p class="muted" id="live-empty">Пока ничего. Новые находки появятся здесь сразу, как инструмент их поймает, нажми на карточку, чтобы раскрыть детали.</p>
+    <div id="live-findings"></div>
     <h3>Этапы</h3>
     <ul class="steps" id="live-steps"></ul>
-    <h3>Живой лог</h3>
-    <div class="log" id="live-log"></div>
-    <h3>Находки <span id="live-fc" class="muted"></span></h3>
-    <div id="live-findings"></div>
+    <details class="log-wrap"><summary>Живой лог</summary><div class="log" id="live-log"></div></details>
   `;
+  state.liveSev = { Critical: 0, High: 0, Medium: 0, Low: 0, Informational: 0 };
+  state.liveFilter = null;
+  $$("#live-sev .sev-chip").forEach((b) => b.addEventListener("click", () => {
+    state.liveFilter = state.liveFilter === b.dataset.sev ? null : b.dataset.sev;
+    $$("#live-sev .sev-chip").forEach((x) => x.classList.toggle("on", x.dataset.sev === state.liveFilter));
+    $$("#live-findings .finding").forEach((c) => {
+      c.hidden = !!state.liveFilter && c.dataset.sev !== state.liveFilter;
+    });
+  }));
   $("#btn-cancel").addEventListener("click", async () => {
-    await api(`/api/scans/${scanId}/cancel`, { method: "POST" });
+    const b = $("#btn-cancel");
+    b.disabled = true;
+    b.textContent = "Останавливаю…";
+    try {
+      await api(`/api/scans/${scanId}/cancel`, { method: "POST" });
+    } catch (ex) {
+      b.disabled = false;
+      b.textContent = "Отменить";
+      toast(ex.message);
+    }
   });
   $("#btn-open-report").addEventListener("click", () => openScan(scanId));
   attachSSE(scanId);
@@ -236,6 +262,7 @@ function renderLive(el, scanId) {
 function attachSSE(scanId) {
   if (state.es) state.es.close();
   const es = new EventSource(`/api/scans/${scanId}/events?token=${encodeURIComponent(state.token)}`);
+  state.liveSeeded = false;
   state.es = es;
   const logEl = () => $("#live-log");
   es.addEventListener("update", (ev) => {
@@ -268,8 +295,28 @@ function attachSSE(scanId) {
     }
     if (data.findings && data.findings.length) {
       const box = $("#live-findings");
-      box.insertAdjacentHTML("afterbegin", data.findings.map(findingCard).join(""));
+      const fresh = state.liveSeeded;
+      let important = 0;
+      for (const f of data.findings) {
+        state.liveSev[f.severity] = (state.liveSev[f.severity] || 0) + 1;
+        const html = findingCard(f, fresh);
+        box.insertAdjacentHTML("afterbegin", html);
+        const card = box.firstElementChild;
+        if (state.liveFilter && f.severity !== state.liveFilter) card.hidden = true;
+        if (f.severity === "Critical" || f.severity === "High") {
+          important++;
+          $("#live-important").insertAdjacentHTML("afterbegin", findingCard(f, fresh));
+          $("#live-important-wrap").hidden = false;
+        }
+      }
+      Object.entries(state.liveSev).forEach(([k, v]) => { const n = $(`#sev-${k}`); if (n) n.textContent = v; });
+      $("#live-empty").hidden = true;
+      if (fresh && important) {
+        toast(`Найдено важное: ${important} (Critical/High)`, true);
+        if (navigator.vibrate) navigator.vibrate([120, 60, 120]);
+      }
     }
+    state.liveSeeded = true;
     if (typeof data.findings_total === "number") {
       $("#live-fc").textContent = `(${data.findings_total})`;
     }
@@ -331,7 +378,7 @@ async function openScan(id) {
         <div class="card"><div class="num">${(summary.by_severity||{}).Medium||0}</div><div class="lbl">Medium</div></div>
         <div class="card"><div class="num">${data.findings.length}</div><div class="lbl">Всего</div></div>
       </div>
-      <div>${data.findings.map(findingCard).join("") || "<p class='muted'>Находок нет</p>"}</div>
+      <div>${data.findings.map((f) => findingCard(f)).join("") || "<p class='muted'>Находок нет</p>"}</div>
     `;
     // auth headers for report links: open via fetch blob for token
     $$("#view-report a.btn").forEach((a) => {
@@ -348,15 +395,37 @@ async function openScan(id) {
   }
 }
 
-function findingCard(f) {
-  return `<article class="finding">
-    <span class="badge ${f.severity}">${SEV_RU[f.severity] || f.severity}</span>
-    <span class="badge">${escapeHtml(f.status || "")}</span>
-    <h4>${escapeHtml(f.title)}</h4>
-    <p class="muted">${escapeHtml(f.description || "")}</p>
-    <p><small>URL: ${escapeHtml(f.url || "")}<br/>Инструмент: ${escapeHtml(f.tool || "")}</small></p>
-    ${f.remediation ? `<p><strong>Как исправить:</strong> ${escapeHtml(f.remediation)}</p>` : ""}
-  </article>`;
+function findingCard(f, fresh) {
+  const st = { confirmed: "подтверждено", potential: "потенциально", false_positive: "ложное срабатывание" }[f.status] || f.status || "";
+  return `<details class="finding sev-${f.severity}${fresh ? " fresh" : ""}" data-sev="${f.severity}">
+    <summary>
+      <span class="badge ${f.severity}">${SEV_RU[f.severity] || f.severity}</span>
+      ${st ? `<span class="badge st">${escapeHtml(st)}</span>` : ""}
+      <h4>${escapeHtml(f.title)}</h4>
+      <small class="muted">${escapeHtml(f.tool || "")} · ${escapeHtml((f.url || "").slice(0, 80))}</small>
+    </summary>
+    <div class="f-body">
+      ${f.description ? `<p>${escapeHtml(f.description)}</p>` : ""}
+      <p><small>URL: ${escapeHtml(f.url || "")}</small></p>
+      ${f.impact ? `<p><strong>Влияние:</strong> ${escapeHtml(f.impact)}</p>` : ""}
+      ${f.evidence ? `<p><strong>Доказательство:</strong></p><pre class="ev">${escapeHtml(f.evidence)}</pre>` : ""}
+      ${f.remediation ? `<p><strong>Как исправить:</strong> ${escapeHtml(f.remediation)}</p>` : ""}
+      ${f.url && /^https?:/.test(f.url) ? `<a class="btn secondary" href="${escapeHtml(f.url)}" target="_blank" rel="noopener noreferrer">Открыть URL</a>` : ""}
+    </div>
+  </details>`;
+}
+
+function toast(msg, important) {
+  let t = $("#toast");
+  if (!t) {
+    t = document.createElement("div");
+    t.id = "toast";
+    document.body.appendChild(t);
+  }
+  t.textContent = msg;
+  t.className = important ? "show imp" : "show";
+  clearTimeout(state.toastT);
+  state.toastT = setTimeout(() => { t.className = ""; }, 4000);
 }
 
 async function renderServer() {

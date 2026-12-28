@@ -10,6 +10,19 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Optional
 from urllib.parse import urlparse
+import contextvars
+
+# live finding sink: set per scan step by the task manager; tools call it as soon as a finding appears
+LIVE_SINK: contextvars.ContextVar = contextvars.ContextVar("LIVE_SINK", default=None)
+
+
+async def emit_live(finding: dict) -> None:
+    sink = LIVE_SINK.get()
+    if sink is not None:
+        try:
+            await sink(finding)
+        except Exception:
+            pass
 
 TOOL_PATHS = {
     "nmap": shutil.which("nmap") or "/usr/bin/nmap",
@@ -60,6 +73,7 @@ async def run_cmd(
     timeout: int,
     cwd: Optional[str] = None,
     env: Optional[dict] = None,
+    on_line: Optional[Callable[[str], Any]] = None,
 ) -> tuple[int, str, str]:
     """Run a fixed argv list (no shell)."""
     run_env = os.environ.copy()
@@ -73,9 +87,41 @@ async def run_cmd(
             cwd=cwd,
             env=run_env,
             start_new_session=True,
+            limit=16 * 1024 * 1024,
         )
         try:
-            out_b, err_b = await asyncio.wait_for(proc.communicate(), timeout=timeout)
+            if on_line is None:
+                out_b, err_b = await asyncio.wait_for(proc.communicate(), timeout=timeout)
+            else:
+                out_parts: list[bytes] = []
+                err_parts: list[bytes] = []
+
+                async def _pump_out():
+                    while True:
+                        line = await proc.stdout.readline()
+                        if not line:
+                            break
+                        out_parts.append(line)
+                        try:
+                            r = on_line(line.decode("utf-8", "replace"))
+                            if asyncio.iscoroutine(r):
+                                await r
+                        except Exception:
+                            pass
+
+                async def _pump_err():
+                    while True:
+                        chunk = await proc.stderr.read(65536)
+                        if not chunk:
+                            break
+                        err_parts.append(chunk)
+
+                async def _all():
+                    await asyncio.gather(_pump_out(), _pump_err())
+                    await proc.wait()
+
+                await asyncio.wait_for(_all(), timeout=timeout)
+                out_b, err_b = b"".join(out_parts), b"".join(err_parts)
         except asyncio.TimeoutError:
             _kill_tree(proc)
             await proc.wait()
@@ -512,18 +558,16 @@ async def scan_nuclei(url: str, timeout: int, intensity: str = "basic") -> ToolR
     else:
         # deep: broad coverage, still skip pure DoS
         argv += ["-exclude-tags", "dos"]
-    code, out, err = await run_cmd(argv, timeout)
-    findings = []
-    for line in out.splitlines():
+    def _parse(line: str):
         try:
             data = json.loads(line)
         except json.JSONDecodeError:
-            continue
+            return None
         info = data.get("info") or {}
         severity = (info.get("severity") or "info").capitalize()
         if severity.lower() == "info":
             severity = "Informational"
-        findings.append({
+        return {
             "title": info.get("name") or data.get("template-id") or "Nuclei finding",
             "severity": severity if severity in ("Critical", "High", "Medium", "Low", "Informational") else "Informational",
             "description": (info.get("description") or "")[:2000],
@@ -533,7 +577,15 @@ async def scan_nuclei(url: str, timeout: int, intensity: str = "basic") -> ToolR
             "remediation": (info.get("remediation") or "Следуйте рекомендациям в описании шаблона Nuclei."),
             "tool": "nuclei",
             "status": "confirmed" if severity in ("Critical", "High") else "potential",
-        })
+        }
+
+    async def _live(line: str):
+        f = _parse(line)
+        if f:
+            await emit_live(f)
+
+    code, out, err = await run_cmd(argv, timeout, on_line=_live)
+    findings = [f for f in (_parse(l) for l in out.splitlines()) if f]
     return ToolResult("nuclei", code == 0 or bool(findings), findings, out or err, err if code not in (0,) and not findings else "")
 
 

@@ -247,7 +247,7 @@ async def scan_events(scan_id: int, request: Request):
 
     async def gen():
         last_log = 0
-        last_findings = 0
+        seen_findings: set[int] = set()
         while True:
             if await request.is_disconnected():
                 break
@@ -257,14 +257,15 @@ async def scan_events(scan_id: int, request: Request):
             steps = await db.get_steps(scan_id)
             if logs:
                 last_log = logs[-1]["id"]
+            new_findings = [f for f in findings if f["id"] not in seen_findings]
+            seen_findings.update(f["id"] for f in new_findings)
             payload = {
                 "scan": s,
                 "logs": logs,
-                "findings": findings[last_findings:],
+                "findings": new_findings,
                 "findings_total": len(findings),
                 "steps": steps,
             }
-            last_findings = len(findings)
             yield {"event": "update", "data": json.dumps(payload, ensure_ascii=False)}
             if s and s["status"] in ("done", "error", "canceled"):
                 yield {"event": "done", "data": json.dumps({"status": s["status"]})}

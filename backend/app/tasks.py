@@ -7,7 +7,7 @@ from typing import Optional
 
 from .config import settings
 from .database import db
-from .tools import run_tool, steps_for_mode, tool_available
+from .tools import LIVE_SINK, run_tool, steps_for_mode, tool_available
 
 
 class ScanManager:
@@ -142,7 +142,16 @@ class ScanManager:
 
             remaining = max(30, int(budget - (time.time() - started)))
             t_out = min(tool_timeout, remaining)
-            step_task = asyncio.create_task(run_tool(tool_id, url, t_out))
+            async def _sink(f: dict, _sid=scan_id, _tool=tool_id):
+                if await db.add_finding(_sid, f):
+                    if f.get("severity") in ("Critical", "High"):
+                        await db.add_log(_sid, f"⚠ {f.get('severity')}: {f.get('title')} — {f.get('url', '')}", "warn")
+
+            _tok = LIVE_SINK.set(_sink)
+            try:
+                step_task = asyncio.create_task(run_tool(tool_id, url, t_out))
+            finally:
+                LIVE_SINK.reset(_tok)
             self._step_tasks[scan_id] = step_task
             step_started = time.time()
             try:
@@ -172,7 +181,8 @@ class ScanManager:
             if result.error:
                 await db.add_log(scan_id, f"{tool_id}: {result.error}", "warn")
             for finding in result.findings:
-                await db.add_finding(scan_id, finding)
+                if await db.add_finding(scan_id, finding) and finding.get("severity") in ("Critical", "High"):
+                    await db.add_log(scan_id, f"⚠ {finding.get('severity')}: {finding.get('title')} — {finding.get('url', '')}", "warn")
             await db.add_log(
                 scan_id,
                 f"✓ {name}: находок {len(result.findings)}"
