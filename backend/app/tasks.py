@@ -15,6 +15,7 @@ class ScanManager:
         self._queue: asyncio.Queue[int] = asyncio.Queue()
         self._workers: list[asyncio.Task] = []
         self._cancel: set[int] = set()
+        self._step_tasks: dict[int, asyncio.Task] = {}
         self._running = False
         self._lock = asyncio.Lock()
         self.active_count = 0
@@ -37,6 +38,9 @@ class ScanManager:
 
     def request_cancel(self, scan_id: int) -> None:
         self._cancel.add(scan_id)
+        t = self._step_tasks.get(scan_id)
+        if t and not t.done():
+            t.cancel()
 
     async def _worker(self) -> None:
         while self._running:
@@ -53,6 +57,7 @@ class ScanManager:
                 self.active_count -= 1
                 self._queue.task_done()
                 self._cancel.discard(scan_id)
+                self._step_tasks.pop(scan_id, None)
 
     async def _run_scan(self, scan_id: int) -> None:
         scan = await db.get_scan(scan_id)
@@ -137,8 +142,28 @@ class ScanManager:
 
             remaining = max(30, int(budget - (time.time() - started)))
             t_out = min(tool_timeout, remaining)
+            step_task = asyncio.create_task(run_tool(tool_id, url, t_out))
+            self._step_tasks[scan_id] = step_task
+            step_started = time.time()
             try:
-                result = await run_tool(tool_id, url, t_out)
+                while True:
+                    done, _ = await asyncio.wait({step_task}, timeout=20)
+                    if done:
+                        break
+                    el = int(time.time() - step_started)
+                    await db.add_log(scan_id, f"… {tool_id} работает, прошло {el}с (лимит шага {t_out}с)")
+                result = step_task.result()
+            except asyncio.CancelledError:
+                if scan_id in self._cancel:
+                    await db.update_step(scan_id, tool_id, "skipped")
+                    await db.update_scan(
+                        scan_id, status="canceled", finished_at=_iso(),
+                        current_step="Отменено", current_tool="", current_tool_ru="",
+                        progress=int(idx / total * 100),
+                    )
+                    await db.add_log(scan_id, f"Сканирование отменено пользователем (остановлен {tool_id})", "warn")
+                    return
+                raise
             except Exception as e:
                 await db.add_log(scan_id, f"Ошибка {tool_id}: {e}", "error")
                 await db.update_step(scan_id, tool_id, "error")

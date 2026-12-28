@@ -43,6 +43,18 @@ def tool_available(name: str) -> bool:
     return bool(path and Path(path).exists())
 
 
+def _kill_tree(proc) -> None:
+    """Kill the tool and all its children (ZAP/java, nuclei workers)."""
+    import signal
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except Exception:
+        try:
+            proc.kill()
+        except Exception:
+            pass
+
+
 async def run_cmd(
     argv: list[str],
     timeout: int,
@@ -60,14 +72,24 @@ async def run_cmd(
             stderr=asyncio.subprocess.PIPE,
             cwd=cwd,
             env=run_env,
+            start_new_session=True,
         )
         try:
             out_b, err_b = await asyncio.wait_for(proc.communicate(), timeout=timeout)
         except asyncio.TimeoutError:
-            proc.kill()
+            _kill_tree(proc)
             await proc.wait()
             return 124, "", f"timeout after {timeout}s"
+        except asyncio.CancelledError:
+            _kill_tree(proc)
+            try:
+                await asyncio.wait_for(proc.wait(), timeout=5)
+            except Exception:
+                pass
+            raise
         return proc.returncode or 0, out_b.decode("utf-8", "replace"), err_b.decode("utf-8", "replace")
+    except asyncio.CancelledError:
+        raise
     except FileNotFoundError:
         return 127, "", f"binary not found: {argv[0]}"
     except Exception as e:

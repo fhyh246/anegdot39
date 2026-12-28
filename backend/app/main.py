@@ -87,6 +87,13 @@ async def security_headers(request: Request, call_next):
 async def startup():
     await db.init()
     await scan_manager.start()
+    # recover scans left over from a previous server process
+    for s_ in (await db.dashboard_stats())["active"]:
+        if s_["status"] == "running":
+            await db.update_scan(s_["id"], status="error", error="Прерван перезапуском сервера")
+            await db.add_log(s_["id"], "Сканирование прервано перезапуском сервера", "warn")
+        else:
+            await scan_manager.enqueue(s_["id"])
 
 
 @app.on_event("shutdown")
