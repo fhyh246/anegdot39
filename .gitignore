@@ -9,3 +9,4 @@ logs/
 reports/
 *.log
 .ZAP/
+data/zap-home/
