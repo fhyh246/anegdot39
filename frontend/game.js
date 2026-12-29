@@ -25,6 +25,7 @@
   function setBet(v) {
     if(busy)return;
     bet=clampBet(v);
+    window.CasinoSound?.chip();
     $("bet-error").hidden=true;
     render();
   }
@@ -38,6 +39,8 @@
     clearFx();
     const from=Math.max(0,saved-payout);
     displayHold=null;
+    window.CasinoSound?.stop();
+    window.CasinoSound?.win(payout>=stake*5);
     if(reduced.matches){shownBalance=getBalance();$("balance").textContent=fmt(shownBalance);return;}
     const big=payout>=stake*5;
     const frag=document.createDocumentFragment();
@@ -207,6 +210,7 @@
         return;
       }
       $("cabinet").classList.add("playing");
+      window.CasinoSound?.spin();
       displayHold=Math.max(0,saved-payout);
       render();
       $("reels").classList.remove("win");
@@ -225,6 +229,7 @@
         showReel(i,column(m,m.s[line[i]]));
         void reels[i].offsetWidth;
         reels[i].firstElementChild.classList.add("stop");
+        window.CasinoSound?.reel();
       }
       if (payout > 0) {
         $("reels").classList.add("win");
@@ -240,6 +245,7 @@
       $("result").textContent = "Не удалось выполнить вращение. Попробуйте ещё раз.";
     } finally {
       $("cabinet").classList.remove("playing");
+      window.CasinoSound?.stop();
       if(!$("balance-wrap").classList.contains("counting"))finishCounter();
       clearInterval(timer);
       reels.forEach(r => r.firstElementChild.classList.remove("roll"));

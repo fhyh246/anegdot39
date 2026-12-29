@@ -121,6 +121,15 @@ footer{text-align:center;color:#bba8c9;font-size:11px;margin-top:20px}
 @media(max-width:360px){:root{--h:72px}.machine{padding:6px}.cabinet{padding:7px 5px 10px}.controls{grid-template-columns:minmax(0,1fr) 88px;gap:9px}.spin{width:86px;height:86px;font-size:19px!important}.bet .chip{width:32px;height:32px;border-width:3px}.card .name{font-size:16px}.grid{gap:10px}.symbols .big{font-size:65px}.pay{padding:6px}}
 @media(min-width:600px){.grid{grid-template-columns:repeat(3,minmax(0,1fr));gap:20px}.card{min-height:245px}.symbols{height:145px}.cabinet{padding:14px 12px}}
 @media(prefers-reduced-motion:reduce){*,*:before,*:after{animation:none!important;transition:none!important;scroll-behavior:auto!important}#fx{display:none}.strip.roll{filter:none}}
+.blackjack-tile{position:relative;overflow:hidden;display:flex;align-items:center;gap:15px;min-height:130px;margin:0 0 16px;padding:12px 16px;border:3px solid #e8c66e;border-radius:20px;background:radial-gradient(ellipse at 25% 40%,#168b5b,#07462f 55%,#03291f);box-shadow:0 0 18px #10b98155,inset 0 1px 2px #fff8;color:#fff}
+.bj-mini{position:relative;flex:none;width:94px;height:96px;perspective:400px}
+.bj-mini span{position:absolute;top:7px;left:8px;width:52px;height:76px;padding:5px;border-radius:6px;background:#fffaf0;color:#171717;font:900 18px/1 Georgia,serif;box-shadow:0 5px 9px #0008;transform:rotate(-15deg);transform-origin:bottom right}
+.bj-mini span+span{left:32px;top:10px;color:#c51f35;transform:rotate(14deg)}
+.bj-mini small{display:block;text-align:center;font-size:32px;line-height:45px}
+.blackjack-tile strong{display:block;font:900 25px var(--display);color:#ffe59a;text-shadow:0 2px 0 #000,0 0 12px #ffd35c55}
+.blackjack-tile p{font-size:12px;line-height:1.5;margin:7px 0 0;color:#e3f5e9}
+.blackjack-tile>b{margin-left:auto;font-size:30px;color:#ffe59a}
+@media(max-width:360px){.blackjack-tile{gap:9px;padding:10px}.blackjack-tile strong{font-size:19px}.bj-mini{width:76px}.balance{padding-right:8px}}
 </style>
 </head>
 <body>
@@ -133,8 +142,13 @@ footer{text-align:center;color:#bba8c9;font-size:11px;margin-top:20px}
 <section id="status"><p id="status-text" class="muted">Загрузка…</p></section>
 <div id="game" hidden>
 <section id="lobby">
-<div class="lobby-title"><div class="eyebrow">✦ BLACKBOX CASINO ✦</div><h1>Игра</h1><p class="muted">10 автоматов · один виртуальный баланс</p></div>
+<div class="lobby-title"><div class="eyebrow">✦ BLACKBOX CASINO ✦</div><h1>Игра</h1><p class="muted">Слоты и блэкджек · один виртуальный баланс</p></div>
 <button class="refill" id="refill-lobby" hidden>Пополнить +1000</button>
+<a class="blackjack-tile" href="/blackjack.html">
+<div class="bj-mini" aria-hidden="true"><span>A<small>♠</small></span><span>K<small>♥</small></span></div>
+<div><strong>БЛЭКДЖЕК</strong><p>Сыграйте против дилера<br>Блэкджек приносит 3 : 2</p></div>
+<b aria-hidden="true">›</b>
+</a>
 <div class="grid" id="cards"></div>
 </section>
 <section id="play" hidden>
@@ -187,6 +201,7 @@ footer{text-align:center;color:#bba8c9;font-size:11px;margin-top:20px}
 </div>
 </main>
 <div id="fx" aria-hidden="true"></div>
-<script src="/assets/game.js?v=2"></script>
+<script src="/assets/casino-sound.js?v=1"></script>
+<script src="/assets/game.js?v=3"></script>
 </body>
 </html>
