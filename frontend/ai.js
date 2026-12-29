@@ -59,6 +59,7 @@
       "<div class='ai-layout'>" +
       "<div class='ai-top'><div><h2>ИИ-помощник</h2><p class='muted'>Локальная нейросеть · помощь с вашими сайтами</p></div>" +
       "<button type='button' class='btn ghost' id='ai-clear'>Очистить</button></div>" +
+      "<label class='ai-model-pick' for='ai-model'>Модель <select id='ai-model' aria-label='Модель нейросети'><option value=''>Загрузка…</option></select></label>" +
       "<div id='ai-status' class='ai-status' role='status'><span id='ai-status-text'>Проверяю нейросеть…</span>" +
       "<div class='ai-status-actions'><button type='button' class='btn secondary' id='ai-start' hidden>Запустить ИИ</button>" +
       "<button type='button' class='btn ghost' id='ai-refresh'>Обновить</button></div></div>" +
@@ -218,6 +219,7 @@
 
   async function load() {
     build();
+    loadModelPicker();
     if (busy) { paint(); return; }
     const my = ++epoch;
     try {
@@ -517,4 +519,37 @@
       view().innerHTML = "";
     }
   };
+
+  async function loadModelPicker() {
+    const sel = q("#ai-model");
+    if (!sel) return;
+    try {
+      const ms = await request("/api/ai/models");
+      sel.innerHTML = (ms.models || []).map(m =>
+        "<option value='" + escapeHtml(m.id) + "'" + (ms.selected === m.id ? " selected" : "") + ">" +
+        escapeHtml(m.title + " — " + m.hint) + "</option>").join("");
+      sel.dataset.saved = ms.selected;
+    } catch (ex) {
+      sel.innerHTML = "<option value=''>Список моделей недоступен</option>";
+    }
+    if (!sel.dataset.bound) {
+      sel.dataset.bound = "1";
+      sel.addEventListener("change", async () => {
+        const want = sel.value;
+        if (!want) return;
+        sel.disabled = true;
+        try {
+          const ms = await request("/api/ai/models", {method: "POST", body: JSON.stringify({model: want})});
+          sel.dataset.saved = ms.selected;
+          load();
+        } catch (ex) {
+          sel.value = sel.dataset.saved || "";
+          const err = q("#ai-error");
+          if (err) { err.textContent = ex.message || "Не удалось переключить модель"; err.hidden = false; }
+        } finally {
+          sel.disabled = false;
+        }
+      });
+    }
+  }
 })();

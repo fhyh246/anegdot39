@@ -33,6 +33,7 @@ from .remediation import enrich_finding
 from .cleanup import cleanup_logs, cleanup_loop, get_retention_days, validate_retention
 from .tools import TOOL_PATHS, tool_available
 from . import ai
+from . import verdict
 
 app = FastAPI(title="BLACKBOX SCANNER", docs_url=None, redoc_url=None, openapi_url=None)
 
@@ -103,6 +104,7 @@ async def security_headers(request: Request, call_next):
 async def startup():
     await db.init()
     await ai.init()
+    await verdict.init()
     await scan_manager.start()
     # recover scans left over from a previous server process
     for s_ in (await db.dashboard_stats())["active"]:
@@ -119,6 +121,7 @@ async def startup():
 
 @app.on_event("shutdown")
 async def shutdown():
+    await verdict.shutdown()
     await ai.shutdown()
     await monitor_module.monitor.stop()
     from .telegram_bot import bot
@@ -253,6 +256,7 @@ async def get_settings(user: str = Depends(require_auth)):
         "scan_power": int(raw.get("scan_power", "2") or 2),
         "log_retention_days": await get_retention_days(),
         "tools": tools,
+        "ai_verdict_tg": (await verdict.settings())["tg"],
     }
 
 
@@ -276,6 +280,8 @@ async def save_settings(body: dict, user: str = Depends(require_auth)):
         await db.set_setting("log_verbosity", body["log_verbosity"])
     if "scan_power" in body:
         await db.set_setting("scan_power", str(max(1, min(3, int(body.get("scan_power") or 2)))))
+    if "ai_verdict_tg" in body:
+        await db.set_setting(verdict.SETTING_TG, "1" if body.get("ai_verdict_tg") else "0")
     if isinstance(body.get("tools"), dict):
         for tid, val in body["tools"].items():
             if tid in TOOL_SETTING_IDS:
@@ -405,6 +411,7 @@ async def get_scan(scan_id: int, user: str = Depends(require_auth)):
         "score": scan.get("score"),
         "grade": scan.get("grade"),
         "score_details": report_score(scan, findings),
+        "ai_verdict": await verdict.get_verdict(scan_id),
     }
 
 

@@ -601,3 +601,11 @@ body.fix-sheet-open { overflow: hidden; }
  #topbar { gap:8px; }
  #topbar .brand-sub { display:none; }
 }
+
+.ai-verdict { margin:12px 0; }
+.ai-verdict h3 { margin:0 0 8px; }
+.ai-verdict-text { margin:0 0 8px; line-height:1.45; overflow-wrap:anywhere; }
+.ai-verdict-meta { margin:0; font-size:.78rem; }
+
+.ai-model-pick { display:flex; align-items:center; gap:8px; margin:10px 0 0; color:var(--muted); font-size:.85rem; }
+.ai-model-pick select { flex:1; min-width:0; }

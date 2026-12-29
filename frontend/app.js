@@ -570,6 +570,7 @@ async function openScan(id) {
         <button class="btn danger" id="btn-del-report">Удалить</button>
       </div>
       <button type="button" class="btn secondary ai-report-btn" data-ai-action="summary" data-scan="${Number(id)}">✦ Разобрать отчёт с ИИ</button>
+      <div id="ai-verdict-box">${verdictBlock(data.ai_verdict)}</div>
       ${scorePanel(data)}
       <div class="cards" style="margin:12px 0">
         <div class="card"><div class="num">${(summary.by_severity||{}).Critical||0}</div><div class="lbl">Critical</div></div>
@@ -581,6 +582,7 @@ async function openScan(id) {
       <div>${data.findings.map((f) => findingCard(f)).join("") || "<p class='muted'>Находок нет</p>"}</div>
     `;
     bindReportScore(data);
+    watchVerdict(id, data.ai_verdict);
     if (window.BlackboxDiff) {
       window.BlackboxDiff.mount($("#view-report > .row"), { host: scoreHost(s.target_url), scanId: id });
     }
@@ -605,6 +607,48 @@ async function openScan(id) {
   } catch (ex) {
     el.innerHTML = `<h2>Отчёт</h2><p class="error">${ex.message}</p>`;
   }
+}
+
+function verdictBlock(v) {
+  if (!v) return "";
+  if (v.status === "done") {
+    const tg = {
+      sent: "отправлен в Telegram",
+      failed: "в Telegram не отправлен, сохранён здесь",
+      off: "отправка в Telegram выключена",
+      disabled: "Telegram-уведомления выключены",
+      muted: "оповещения Telegram отключены",
+    }[v.tg_status] || "";
+    const meta = [];
+    if (v.model) meta.push(v.model);
+    if (v.elapsed) meta.push(Math.round(v.elapsed) + " с");
+    if (tg) meta.push(tg);
+    return '<section class="panel-card soft ai-verdict"><h3>✦ Вердикт ИИ</h3>'
+      + '<p class="ai-verdict-text">' + escapeHtml(v.verdict).replace(/\n/g, "<br/>") + '</p>'
+      + '<p class="muted ai-verdict-meta">' + escapeHtml(meta.join(" · ")) + '. Нейросеть может ошибаться — сверяйте с отчётом.</p></section>';
+  }
+  if (["queued", "waiting", "generating"].includes(v.status)) {
+    const t = v.status === "waiting" ? "ждёт окончания другого сканирования" : v.status === "generating" ? "нейросеть пишет вердикт" : "в очереди";
+    return '<section class="panel-card soft ai-verdict"><h3>✦ Вердикт ИИ</h3><p class="muted">Готовится: ' + t + '…</p></section>';
+  }
+  if (v.status === "error") {
+    return '<section class="panel-card soft ai-verdict"><h3>✦ Вердикт ИИ</h3><p class="muted">Вердикт не составлен: ' + escapeHtml(v.error || "ошибка") + '</p></section>';
+  }
+  return "";
+}
+
+function watchVerdict(id, v, tries = 0) {
+  if (!v || !["queued", "waiting", "generating"].includes(v.status) || tries > 80) return;
+  setTimeout(async () => {
+    const box = $("#ai-verdict-box");
+    if (!box || !box.isConnected || !$("#view-report").classList.contains("active")) return;
+    try {
+      const data = await api("/api/scans/" + id);
+      const nv = data.ai_verdict;
+      if (box.isConnected) box.innerHTML = verdictBlock(nv);
+      watchVerdict(id, nv, tries + 1);
+    } catch (e) { /* отчёт мог быть удалён */ }
+  }, 5000);
 }
 
 function findingCard(f, fresh) {
@@ -775,6 +819,7 @@ async function renderTgPage() {
       </label>
       <p class="muted" style="font-size:.78rem;margin:8px 0 0">Не больше 15 мгновенных сообщений на скан, дальше только итог.</p>
     </div>
+    <div class="panel-card" style="margin-top:12px" id="ai-verdict-settings"><p class="muted">Вердикт ИИ: загрузка…</p></div>
     <p id="tg-msg" class="muted save-msg"></p>`;
   const msg = (t) => { $("#tg-msg").textContent = t; };
   const refreshTgStatus = async () => {
@@ -808,6 +853,7 @@ async function renderTgPage() {
       setTimeout(refreshTgStatus, 1200);
     } catch (ex) { msg(ex.message); }
   };
+  renderVerdictSettings();
   $("#back-settings").addEventListener("click", () => renderSettings());
   $("#tg-save-token").addEventListener("click", async () => {
     const v = $("#tg-token").value.trim();
@@ -1160,3 +1206,30 @@ function fmtSec(s) {
     showLogin();
   }
 })();
+
+
+async function renderVerdictSettings() {
+  const box = $("#ai-verdict-settings");
+  if (!box) return;
+  let st, ms;
+  try {
+    [st, ms] = await Promise.all([api("/api/settings"), api("/api/ai/models")]);
+  } catch (ex) { box.innerHTML = '<p class="error">' + escapeHtml(ex.message) + '</p>'; return; }
+  if (!box.isConnected) return;
+  const models = ms.models || [];
+  const opts = models.map((m) => '<option value="' + escapeHtml(m.id) + '"' + (ms.selected === m.id ? ' selected' : '') + '>'
+    + escapeHtml(m.title + ' — ' + m.hint + (m.size_gb ? ', ' + m.size_gb + ' ГБ' : '')) + '</option>').join('');
+  box.innerHTML = '<div class="tool-row"><span class="tool-name">Вердикт ИИ в Telegram после скана</span>'
+    + '<label class="toggle"><input type="checkbox" id="ai-verdict-tg"' + (st.ai_verdict_tg ? ' checked' : '') + '/><span class="toggle-ui"></span></label></div>'
+    + '<label class="field-block">Модель нейросети (чат ИИ и вердикты)<select id="ai-model-select">' + opts + '</select></label>'
+    + '<p class="muted" style="font-size:.78rem;margin:8px 0 0">После каждого завершённого скана локальная нейросеть составляет короткий вердикт. Он сохраняется в отчёте, даже если отправка в Telegram выключена. Вердикт готовится после скана и ждёт, пока не закончатся другие сканирования. После ответа другой моделью снова загружается qwen2.5:7b для голосового помощника.</p>'
+    + '<p id="ai-verdict-msg" class="muted save-msg"></p>';
+  const save = async (path, patch) => {
+    try {
+      await api(path, { method: "POST", body: JSON.stringify(patch) });
+      $("#ai-verdict-msg").textContent = "Сохранено";
+    } catch (ex) { $("#ai-verdict-msg").textContent = ex.message; }
+  };
+  $("#ai-verdict-tg").addEventListener("change", (e) => save("/api/settings", { ai_verdict_tg: e.target.checked }));
+  $("#ai-model-select").addEventListener("change", (e) => save("/api/ai/models", { model: e.target.value }));
+}

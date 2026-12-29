@@ -384,6 +384,12 @@ class ScanManager:
         await db.update_avg_duration(mode, duration)
         await db.bump_lifetime_on_done(scan_id)
         asyncio.create_task(notify_done(scan_id, url, mode, int(duration), summary["by_severity"]))
+        try:
+            from . import verdict
+            await verdict.enqueue(scan_id)
+        except Exception:
+            import logging
+            logging.getLogger("uvicorn.error").exception("Не удалось поставить вердикт ИИ в очередь")
         await db.add_log(scan_id, f"Готово за {int(duration)}с, находок: {len(findings)}")
         await db.audit("system", "scan_done", f"id={scan_id} findings={len(findings)}")
 

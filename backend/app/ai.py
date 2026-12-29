@@ -16,6 +16,7 @@ from pydantic import BaseModel, Field
 
 from .config import ROOT
 from .database import db
+from . import ai_models
 from .remediation import get_remediation
 
 log = logging.getLogger("uvicorn.error")
@@ -118,6 +119,7 @@ def client(timeout=3):
 
 
 async def get_status() -> dict:
+    MODEL = await ai_models.selected()
     try:
         async with client(3) as c:
             tags, ps = await asyncio.gather(c.get(OLLAMA + "/api/tags"), c.get(OLLAMA + "/api/ps"))
@@ -139,6 +141,10 @@ async def get_status() -> dict:
             state = "loading" if MODEL not in loaded else "ready"
             message = "Загрузка модели…" if MODEL not in loaded else "Готов к работе"
         elif MODEL in loaded:
+            state = "ready"
+            message = "Готов к работе"
+        elif MODEL != ai_models.VOICE_MODEL and ai_models.VOICE_MODEL in loaded:
+            # switching models is normal: the chosen one loads on the first question
             state = "ready"
             message = "Готов к работе"
         else:
@@ -363,6 +369,24 @@ def make_router(require_auth):
     async def status():
         return await get_status()
 
+    @router.get("/models")
+    async def models():
+        return {"selected": await ai_models.selected(), "models": await ai_models.choices(),
+                "default": ai_models.DEFAULT_MODEL, "loaded": await ai_models.loaded()}
+
+    @router.post("/models")
+    async def choose_model(body: dict, user: str = Depends(require_auth)):
+        model = str(body.get("model") or "")
+        allowed = {m["id"] for m in await ai_models.choices()}
+        if model not in allowed:
+            raise HTTPException(400, "Такой модели нет среди установленных")
+        if _reserved:
+            raise HTTPException(409, "Нейросеть сейчас отвечает. Дождитесь окончания ответа и переключите модель.")
+        await ai_models.choose(model)
+        await db.audit(user, "ai_model", model)
+        return {"selected": await ai_models.selected(), "models": await ai_models.choices(),
+                "default": ai_models.DEFAULT_MODEL, "loaded": await ai_models.loaded()}
+
     @router.delete("/history")
     async def clear(user: str = Depends(require_auth)):
         if _reserved:
@@ -384,7 +408,7 @@ def make_router(require_auth):
             async def warm():
                 try:
                     async with client(httpx.Timeout(100, connect=3)) as c:
-                        r = await c.post(OLLAMA + "/api/generate", json={"model": MODEL, "keep_alive": "30m"})
+                        r = await c.post(OLLAMA + "/api/generate", json={"model": await ai_models.selected(), "keep_alive": "30m"})
                         r.raise_for_status()
                 except httpx.HTTPError:
                     log.warning("Не удалось заранее загрузить модель ИИ")
@@ -456,6 +480,7 @@ def make_router(require_auth):
         queue: asyncio.Queue = asyncio.Queue()
 
         async def produce():
+            MODEL = await ai_models.selected()
             started = time.monotonic()
             parts: list[str] = []
             result = "interrupted"
@@ -490,13 +515,16 @@ def make_router(require_auth):
                         "model": MODEL,
                         "messages": messages,
                         "stream": True,
-                        "keep_alive": "30m",
+                        "keep_alive": "30m" if MODEL == ai_models.VOICE_MODEL else "5m",
                         "options": {
                             "temperature": 0.2,
                             "num_thread": 6,
                             "num_predict": 320 if body.mode == "summary" else 280,
                         },
                     }
+                    think = ai_models.think_flag(MODEL)
+                    if think is not None:
+                        payload["think"] = think
                     async with client(httpx.Timeout(90, connect=3)) as c:
                         async with c.stream("POST", OLLAMA + "/api/chat", json=payload) as r:
                             if r.status_code != 200:
@@ -540,6 +568,11 @@ def make_router(require_auth):
                 result = "error"
                 note = "Не удалось получить ответ от локальной нейросети."
             finally:
+                if MODEL != ai_models.VOICE_MODEL:
+                    try:
+                        await asyncio.shield(ai_models.restore_voice_model(MODEL))
+                    except Exception:
+                        log.warning("ИИ: не удалось вернуть модель голосового помощника")
                 try:
                     await execute(
                         "UPDATE ai_turns SET answer=?,status=?,note=? WHERE id=?",

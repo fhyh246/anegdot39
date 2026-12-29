@@ -1,4 +1,4 @@
-const VERSION = "23";
+const VERSION = "24";
 const CACHE = "bbs-static-v" + VERSION;
 const STATIC = [
   "/assets/style.css?v=" + VERSION,
