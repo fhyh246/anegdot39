@@ -719,6 +719,12 @@ async function renderSettings() {
         <div class="sub">Локальная нейросеть: объяснение отчётов и исправлений</div></div>
         <div class="menu-chev">›</div>
       </button>
+      <a class="menu-card" href="/game.html" style="text-decoration:none">
+        <div class="menu-icon tint-teal">🎰</div>
+        <div class="menu-text"><div class="title">Игра</div>
+        <div class="sub">10 игровых автоматов на виртуальные монеты</div></div>
+        <div class="menu-chev">›</div>
+      </a>
       <button type="button" class="menu-card" id="goto-power">
         <div class="menu-icon tint-teal">⚡</div>
         <div class="menu-text">
