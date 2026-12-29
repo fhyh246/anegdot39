@@ -43,3 +43,9 @@ git pull
 ```bash
 kill $(cat logs/server.pid) $(cat logs/tunnel.pid)
 ```
+
+## Оценка безопасности
+
+Итоговая оценка завершённого скана — от 0 до 100. Подробная формула описана в
+`backend/app/scoring.py`. Изменение статуса находки пересчитывает оценку.
+История оценок сайта: `GET /api/scores/history?host=example.com`.

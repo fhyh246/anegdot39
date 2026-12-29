@@ -24,6 +24,7 @@ from reportlab.platypus import (
 
 from .config import REPORTS
 from .database import db
+from .scoring import GRADE_COLORS, report_score
 
 
 MODE_RU = {"basic": "Базовый", "advanced": "Расширенный", "deep": "Глубокий"}
@@ -55,6 +56,19 @@ def _ensure_fonts() -> None:
     pdfmetrics.registerFont(TTFont(_FONT, str(base / "DejaVuSans.ttf")))
     pdfmetrics.registerFont(TTFont(_FONT_B, str(base / "DejaVuSans-Bold.ttf")))
     _registered = True
+
+
+def _html_score(scan: dict, findings: list[dict]) -> str:
+    sc = report_score(scan, findings)
+    if not sc:
+        return '<header class="score-head"><span>Оценка безопасности: нет — скан не завершён</span></header>'
+    color = GRADE_COLORS.get(sc["grade"], "#9aa7b5")
+    return (
+        f'<header class="score-head" style="border-color:{color}">'
+        f'<div class="score-grade" style="color:{color};border-color:{color}">{html.escape(sc["grade"])}</div>'
+        f'<div><div class="score-label">Оценка безопасности</div>'
+        f'<div class="score-value">{int(sc["score"])}<span> / 100</span></div></div></header>'
+    )
 
 
 async def build_html_report(scan_id: int) -> Path:
@@ -98,6 +112,11 @@ body{{margin:0;font-family:-apple-system,system-ui,sans-serif;background:#0b0d10
 .wrap{{max-width:860px;margin:0 auto;padding:20px;}}
 h1{{font-size:1.4rem;margin:0 0 8px;}}
 .meta{{color:#9aa7b5;font-size:.9rem;margin-bottom:20px;}}
+.score-head{{display:flex;align-items:center;gap:14px;background:#12161c;border:1px solid #222a35;border-radius:16px;padding:14px;margin:16px 0;}}
+.score-grade{{width:52px;height:52px;border:3px solid;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:1.6rem;font-weight:700;}}
+.score-label{{color:#9aa7b5;font-size:.85rem;}}
+.score-value{{font-size:1.6rem;font-weight:700;}}
+.score-value span{{font-size:.9rem;color:#9aa7b5;font-weight:400;}}
 .stats span{{display:inline-block;margin:4px 8px 4px 0;padding:6px 10px;border-radius:12px;background:#151a21;}}
 .finding{{background:#12161c;border:1px solid #222a35;border-radius:16px;padding:14px;margin:12px 0;box-shadow:0 8px 24px rgba(0,0,0,.25);}}
 .badge{{background:#0f766e;color:#fff;padding:2px 8px;border-radius:999px;font-size:.75rem;margin-right:6px;}}
@@ -113,6 +132,7 @@ dd{{margin:2px 0 0;}}
 <p class="meta">{html.escape(scan['target_url'])} · {MODE_RU.get(scan['mode'], scan['mode'])} · {scan['status']}<br/>
 Critical {by.get('Critical',0)} · High {by.get('High',0)} · Medium {by.get('Medium',0)} · Low {by.get('Low',0)} · Info {by.get('Informational',0)}
 · {summary.get('duration_seconds','—')} с · находок {summary.get('findings', len(findings))}</p>
+{_html_score(scan, findings)}
 <div class="stats">
 <span>Critical {by.get('Critical',0)}</span>
 <span>High {by.get('High',0)}</span>
@@ -184,6 +204,36 @@ async def build_pdf_report(scan_id: int) -> Path:
         Spacer(1, 4),
         HRFlowable(width="100%", thickness=1, color=colors.HexColor("#14b8a6"), spaceAfter=8),
     ]
+
+    sc = report_score(scan, findings)
+    if sc:
+        pdf_colors = {"A": "#0f766e", "B": "#4d7c0f", "C": "#a16207", "D": "#c2410c", "E": "#ea580c", "F": "#b91c1c"}
+        color = pdf_colors.get(sc["grade"], "#475569")
+        score_style = ParagraphStyle(
+            "SCORE", parent=body, fontName=_FONT_B, fontSize=14, leading=19,
+            textColor=colors.HexColor(color),
+        )
+        score_box = Table(
+            [[Paragraph(
+                f'Оценка безопасности: {int(sc["score"])} / 100 · {html.escape(sc["grade"])}',
+                score_style,
+            )]],
+            colWidths=[170 * mm], hAlign="LEFT",
+        )
+        score_box.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#f8fafc")),
+            ("BOX", (0, 0), (-1, -1), 1, colors.HexColor(color)),
+            ("LINEBEFORE", (0, 0), (0, -1), 4, colors.HexColor(color)),
+            ("LEFTPADDING", (0, 0), (-1, -1), 12),
+            ("TOPPADDING", (0, 0), (-1, -1), 9),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 9),
+            ("ROUNDEDCORNERS", [6, 6, 6, 6]),
+        ]))
+        story.append(score_box)
+        story.append(Spacer(1, 10))
+    else:
+        story.append(Paragraph("Оценка безопасности: нет — скан не завершён", meta))
+        story.append(Spacer(1, 8))
 
     # severity chips as a table
     chip_data = [[

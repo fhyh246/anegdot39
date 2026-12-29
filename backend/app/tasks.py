@@ -326,9 +326,8 @@ class ScanManager:
             "findings": len(findings),
             "by_severity": _count_sev(findings),
         }
-        await db.update_scan(
+        await db.complete_scan(
             scan_id,
-            status="done",
             progress=100,
             finished_at=_iso(),
             current_step="Готово",

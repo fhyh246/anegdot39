@@ -5,7 +5,7 @@ import json
 import os
 import shutil
 import time
-from typing import Optional
+from typing import Literal, Optional
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
@@ -15,6 +15,7 @@ from sse_starlette.sse import EventSourceResponse
 
 from .config import FRONTEND, REPORTS, settings
 from .database import db
+from .scoring import host_of, report_score
 from .reports import build_html_report, build_pdf_report
 from .security import (
     create_token,
@@ -336,7 +337,41 @@ async def get_scan(scan_id: int, user: str = Depends(require_auth)):
         raise HTTPException(404, "Не найдено")
     findings = await db.get_findings(scan_id)
     steps = await db.get_steps(scan_id)
-    return {"scan": scan, "findings": findings, "steps": steps}
+    return {
+        "scan": scan,
+        "findings": findings,
+        "steps": steps,
+        "score": scan.get("score"),
+        "grade": scan.get("grade"),
+        "score_details": report_score(scan, findings),
+    }
+
+
+@app.get("/api/scores/history")
+async def score_history(host: Optional[str] = None, user: str = Depends(require_auth)):
+    points = await db.score_history(host)
+    hosts: dict[str, list[dict]] = {}
+    for p in points:
+        hosts.setdefault(p["host"], []).append(p)
+    if host is None:
+        return {"hosts": hosts}
+    key = host_of(host)
+    return {"host": key, "history": points}
+
+
+class FindingStatusIn(BaseModel):
+    status: Literal["confirmed", "potential", "false-positive"]
+
+
+@app.post("/api/findings/{finding_id}/status")
+async def change_finding_status(
+    finding_id: int, body: FindingStatusIn, user: str = Depends(require_auth)
+):
+    result = await db.set_finding_status(finding_id, body.status)
+    if result is None:
+        raise HTTPException(404, "Не найдено")
+    await db.audit(user, "finding_status", f"id={finding_id} status={body.status}")
+    return result
 
 
 @app.delete("/api/scans/{scan_id}")

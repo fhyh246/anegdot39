@@ -8,6 +8,7 @@ from typing import Any, Optional
 import aiosqlite
 
 from .config import settings
+from .scoring import calculate_score, host_of
 from .security import hash_password
 
 
@@ -130,6 +131,19 @@ class Database:
             cols = {r[1] for r in await cur.fetchall()}
             if "deleted_at" not in cols:
                 await db.execute("ALTER TABLE scans ADD COLUMN deleted_at TEXT")
+            if "score" not in cols:
+                await db.execute("ALTER TABLE scans ADD COLUMN score INTEGER")
+            if "grade" not in cols:
+                await db.execute("ALTER TABLE scans ADD COLUMN grade TEXT")
+            await db.commit()
+            # Idempotent backfill of completed scans that predate security scores.
+            await db.execute("BEGIN IMMEDIATE")
+            cur = await db.execute(
+                "SELECT id FROM scans WHERE status='done' AND (score IS NULL OR grade IS NULL)"
+            )
+            for r in await cur.fetchall():
+                await self._save_score(db, r["id"])
+            await db.commit()
             for key in ("scans_done", "findings_total", "critical_high", "sites_unique"):
                 await db.execute(
                     "INSERT OR IGNORE INTO lifetime_stats(key, value) VALUES(?, 0)",
@@ -534,7 +548,7 @@ class Database:
 
             # Per-site rollup for dashboard cards
             cur = await db.execute(
-                """SELECT target_url, mode, status, id, started_at, finished_at, progress
+                """SELECT target_url, mode, status, id, started_at, finished_at, progress, score, grade
                    FROM scans WHERE deleted_at IS NULL ORDER BY id DESC"""
             )
             by_host: dict = {}
@@ -545,6 +559,20 @@ class Database:
                 if host and host not in by_host:
                     by_host[host] = d
             sites = list(by_host.values())[:12]
+            scored = await self._score_rows(db)
+            for site in sites:
+                host = host_of(site.get("target_url"))
+                history = [r for r in scored if r["host"] == host]
+                latest = history[-1] if history else None
+                previous = history[-2] if len(history) > 1 else None
+                site.update({
+                    "host": host,
+                    "score": latest["score"] if latest else None,
+                    "grade": latest["grade"] if latest else None,
+                    "score_scan_id": latest["id"] if latest else None,
+                    "previous_score": previous["score"] if previous else None,
+                    "score_delta": latest["score"] - previous["score"] if previous else None,
+                })
 
             return {
                 "sites_scanned": life.get("scans_done", 0),
@@ -586,6 +614,85 @@ class Database:
                 return int(row["avg_duration_seconds"])
             defaults = {"basic": 180, "advanced": 600, "deep": 1800}
             return defaults.get(mode, 300)
+
+
+    @staticmethod
+    async def _save_score(conn: aiosqlite.Connection, scan_id: int) -> dict:
+        cur = await conn.execute(
+            "SELECT severity, status FROM findings WHERE scan_id=?", (scan_id,)
+        )
+        result = calculate_score([dict(r) for r in await cur.fetchall()])
+        await conn.execute(
+            "UPDATE scans SET score=?, grade=? WHERE id=?",
+            (result["score"], result["grade"], scan_id),
+        )
+        return result
+
+    async def complete_scan(self, scan_id: int, **fields: Any) -> dict:
+        '''Mark a scan done and store its score in the same transaction.'''
+        async with self._conn() as conn:
+            await self._prepare(conn)
+            await conn.execute("BEGIN IMMEDIATE")
+            result = await self._save_score(conn, scan_id)
+            fields["status"] = "done"
+            cols = ", ".join(f"{k}=?" for k in fields)
+            await conn.execute(
+                f"UPDATE scans SET {cols} WHERE id=?",
+                list(fields.values()) + [scan_id],
+            )
+            await conn.commit()
+            return result
+
+    async def set_finding_status(self, finding_id: int, status: str) -> Optional[dict]:
+        async with self._conn() as conn:
+            await self._prepare(conn)
+            await conn.execute("BEGIN IMMEDIATE")
+            cur = await conn.execute(
+                '''SELECT f.id, f.scan_id, s.status AS scan_status, s.deleted_at
+                   FROM findings f JOIN scans s ON s.id=f.scan_id
+                   WHERE f.id=?''',
+                (finding_id,),
+            )
+            row = await cur.fetchone()
+            if not row or row["deleted_at"]:
+                return None
+            await conn.execute(
+                "UPDATE findings SET status=? WHERE id=?", (status, finding_id)
+            )
+            result = None
+            if row["scan_status"] == "done":
+                result = await self._save_score(conn, row["scan_id"])
+            await conn.commit()
+            return {
+                "id": finding_id,
+                "scan_id": row["scan_id"],
+                "status": status,
+                "score": result["score"] if result else None,
+                "grade": result["grade"] if result else None,
+                "score_details": result,
+            }
+
+    @staticmethod
+    async def _score_rows(conn: aiosqlite.Connection, host: Optional[str] = None) -> list[dict]:
+        cur = await conn.execute(
+            '''SELECT id, target_url, mode, status, started_at, finished_at, score, grade
+               FROM scans
+               WHERE deleted_at IS NULL AND status='done' AND score IS NOT NULL
+               ORDER BY COALESCE(finished_at, started_at), id'''
+        )
+        out = []
+        wanted = host_of(host) if host is not None else None
+        for row in await cur.fetchall():
+            d = dict(row)
+            d["host"] = host_of(d["target_url"])
+            if wanted is None or d["host"] == wanted:
+                out.append(d)
+        return out
+
+    async def score_history(self, host: Optional[str] = None) -> list[dict]:
+        async with self._conn() as conn:
+            await self._prepare(conn)
+            return await self._score_rows(conn, host)
 
 
 db = Database()

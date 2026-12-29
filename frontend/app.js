@@ -102,9 +102,13 @@ function setTab(tab) {
     server: "view-server",
     settings: "view-settings",
     power: "view-power",
+    site: "view-site",
   };
   const id = map[tab] || "view-dash";
   $(`#${id}`).classList.add("active");
+  if (tab === "site") {
+    $$("#tabbar .tab").forEach((b) => b.classList.toggle("active", b.dataset.tab === "dash"));
+  }
   // subpages (power) keep "Ещё" highlighted
   if (tab === "power") {
     $$("#tabbar .tab").forEach((b) => b.classList.toggle("active", b.dataset.tab === "settings"));
@@ -157,9 +161,10 @@ async function renderDash() {
     else act.innerHTML = d.active.map((s) => scanItem(s, { delete: false })).join("");
     const sitesEl = $("#dash-sites");
     const sites = d.sites || [];
-    sitesEl.innerHTML = sites.map((s) => scanItem(s, { delete: false })).join("") || "<p class='muted'>Пока нет сканов</p>";
+    sitesEl.innerHTML = sites.map(siteCard).join("") || "<p class='muted'>Пока нет сканов</p>";
+    $$("#dash-sites .site-card").forEach(bindSiteCard);
     $("#dash-recent").innerHTML = d.recent.map((s) => scanItem(s, { delete: false })).join("") || "<p class='muted'>Пока пусто</p>";
-    $$("#dash-active .item, #dash-sites .item, #dash-recent .item").forEach(bindScanOpen);
+    $$("#dash-active .item, #dash-recent .item").forEach(bindScanOpen);
     el.dataset.ready = "1";
   } catch (ex) {
     el.innerHTML = `<h2>Дашборд</h2><p class="error">${ex.message}</p>`;
@@ -174,6 +179,7 @@ function scanItem(s, opts) {
       <div class="sub">${MODE_RU[s.mode] || s.mode} · ${fmtDate(s.started_at)} · #${s.id}</div>
     </div>
     <div class="item-actions">
+      ${gradeBadge(s)}
       <span class="badge ${s.status}">${STATUS_RU[s.status] || s.status}</span>
       ${withDel ? `<button type="button" class="icon-btn danger btn-del-scan" title="Удалить" aria-label="Удалить"><span aria-hidden="true">×</span></button>` : `<span class="chev" aria-hidden="true">›</span>`}
     </div>
@@ -537,6 +543,7 @@ async function openScan(id) {
         <a class="btn secondary" href="/api/scans/${id}/report.pdf" target="_blank">PDF</a>
         <button class="btn danger" id="btn-del-report">Удалить</button>
       </div>
+      ${scorePanel(data)}
       <div class="cards" style="margin:12px 0">
         <div class="card"><div class="num">${(summary.by_severity||{}).Critical||0}</div><div class="lbl">Critical</div></div>
         <div class="card"><div class="num">${(summary.by_severity||{}).High||0}</div><div class="lbl">High</div></div>
@@ -545,6 +552,7 @@ async function openScan(id) {
       </div>
       <div>${data.findings.map((f) => findingCard(f)).join("") || "<p class='muted'>Находок нет</p>"}</div>
     `;
+    bindReportScore(data);
     $("#btn-del-report")?.addEventListener("click", async () => {
       if (!confirm(`Удалить скан #${id} из истории?`)) return;
       try {
@@ -569,7 +577,7 @@ async function openScan(id) {
 }
 
 function findingCard(f, fresh) {
-  const st = { confirmed: "подтверждено", potential: "потенциально", false_positive: "ложное срабатывание" }[f.status] || f.status || "";
+  const st = { confirmed: "подтверждено", potential: "потенциально", false_positive: "ложное срабатывание", "false-positive": "ложное срабатывание", "likely false positive": "вероятно ложное срабатывание" }[f.status] || f.status || "";
   return `<details class="finding sev-${f.severity}${fresh ? " fresh" : ""}" data-sev="${f.severity}">
     <summary>
       <span class="badge ${f.severity}">${SEV_RU[f.severity] || f.severity}</span>

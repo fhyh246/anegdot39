@@ -89,8 +89,14 @@ async def notify_done(scan_id: int, target: str, mode: str, duration: int, by_se
     e = html.escape
     head = "✅ Скан завершён" if status == "done" else ("⛔ Скан отменён" if status == "canceled" else "⚠️ Скан с ошибкой")
     sev_line = "  ".join(f"{SEV_ICON[k]} {by_sev.get(k, 0)}" for k in ("Critical", "High", "Medium", "Low", "Informational"))
+    score_line = ""
+    if status == "done":
+        from .database import db
+        scan = await db.get_scan(scan_id)
+        if scan and scan.get("score") is not None and scan.get("grade"):
+            score_line = f"🛡 Оценка безопасности: <b>{int(scan['score'])}/100 · {e(str(scan['grade']))}</b>" + chr(10)
     text = (
         f"<b>{head}</b> · #{scan_id}\n🎯 {e(target)}\n"
-        f"Режим: {e(mode)} · {duration // 60} мин {duration % 60} с\n{sev_line}"
+        f"Режим: {e(mode)} · {duration // 60} мин {duration % 60} с\n{score_line}{sev_line}"
     )
     await tg_send(cfg["token"], cfg["chat_id"], text)
