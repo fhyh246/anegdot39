@@ -14,8 +14,68 @@
   ];
   const $ = id => document.getElementById(id);
   const KEY = "blackbox_game_balance_v1";
-  const bets = [10,20,50,100,200];
-  let betIndex = 0, current = 0, busy = false, memory = 1000;
+    const palettes = ["#d92d4a","#0891b2","#0f766e","#6d28d9","#d97706","#dc2626","#db2777","#059669","#2563eb","#c2410c"];
+  let bet = 10, current = 0, busy = false, memory = 1000;
+  let displayHold = null, shownBalance = 1000, countFrame = 0, fxTimer = 0;
+  const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
+  const clampBet = v => {
+    const b=getBalance();
+    return Math.max(1,Math.min(Math.max(1,b),Math.floor(Number(v)||1)));
+  };
+  function setBet(v) {
+    if(busy)return;
+    bet=clampBet(v);
+    $("bet-error").hidden=true;
+    render();
+  }
+  function clearFx() {
+    clearTimeout(fxTimer);
+    $("fx").replaceChildren();
+    $("cabinet").classList.remove("shake");
+  }
+  function celebrate(payout, stake, saved) {
+    cancelAnimationFrame(countFrame);
+    clearFx();
+    const from=Math.max(0,saved-payout);
+    displayHold=null;
+    if(reduced.matches){shownBalance=getBalance();$("balance").textContent=fmt(shownBalance);return;}
+    const big=payout>=stake*5;
+    const frag=document.createDocumentFragment();
+    const m=machines[current];
+    const colors=[m.c[0],m.c[1],palettes[current],"#ffe779","#fff"];
+    for(let i=0;i<(big?64:30);i++){
+      const p=document.createElement("i");
+      if(i%3===0)p.className="coin";
+      const angle=Math.random()*Math.PI*2;
+      const dist=80+Math.random()*(big?240:150);
+      p.style.setProperty("--dx",Math.cos(angle)*dist+"px");
+      p.style.setProperty("--dy",Math.sin(angle)*dist-60+"px");
+      p.style.setProperty("--pc",colors[i%colors.length]);
+      p.style.setProperty("--delay",Math.random()*.15+"s");
+      frag.appendChild(p);
+    }
+    $("fx").appendChild(frag);
+    if(big){void $("cabinet").offsetWidth;$("cabinet").classList.add("shake");}
+    fxTimer=setTimeout(clearFx,1800);
+    displayHold=from;
+    $("balance-wrap").classList.add("counting");
+    const start=performance.now();
+    const duration=big?1300:750;
+    function tick(now){
+      const t=Math.min(1,(now-start)/duration);
+      displayHold=Math.round(from+(saved-from)*(1-Math.pow(1-t,3)));
+      if(t>=1){displayHold=null;$("balance-wrap").classList.remove("counting");}
+      shownBalance=displayHold===null?getBalance():displayHold;
+      $("balance").textContent=fmt(shownBalance);
+      if(t<1)countFrame=requestAnimationFrame(tick);
+    }
+    countFrame=requestAnimationFrame(tick);
+  }
+  function finishCounter(){
+    cancelAnimationFrame(countFrame);
+    displayHold=null;
+    $("balance-wrap").classList.remove("counting");
+  }
   const reels = Array.from(document.querySelectorAll(".reel"));
   const fmt = n => n.toLocaleString("ru-RU");
 
@@ -49,24 +109,33 @@
     return run();
   }
   function render() {
-    const b = getBalance(), bet = bets[betIndex], m = machines[current];
-    $("balance").textContent = fmt(b);
-    $("bet").textContent = fmt(bet) + " 💰";
-    $("less").disabled = busy || betIndex === 0;
-    $("more").disabled = busy || betIndex === bets.length - 1;
-    $("spin").disabled = busy || b < bet;
-    $("spin").textContent = busy ? "Крутим…" : "Крутить";
-    $("to-lobby").disabled = busy;
-    const low = b < Math.max(100, bet);
-    $("refill-lobby").hidden = !low;
-    $("refill-play").hidden = !low;
-    $("refill-lobby").disabled = busy;
-    $("refill-play").disabled = busy;
-    $("pays").innerHTML = m.s.map((s,i) => '<div class="pay"><span>' + s.repeat(3) + '</span><b>' + fmt(m.p[i]*bet) + ' 💰</b></div>').join("");
-    $("pair-rule").textContent = "Любые два одинаковых символа — выплата " + fmt(Math.round(bet*m.pair)) + " 💰.";
+    const b=getBalance(), m=machines[current];
+    if(!busy)bet=clampBet(bet);
+    shownBalance=displayHold===null?b:displayHold;
+    $("balance").textContent=fmt(shownBalance);
+    $("bet").textContent=fmt(bet);
+    $("bet-edit").title=fmt(bet)+" — нажмите, чтобы изменить ставку";
+    $("less").disabled=busy||bet<=1||b<1;
+    $("more").disabled=busy||bet>=b;
+    $("half").disabled=busy||bet<=1||b<1;
+    $("double").disabled=busy||bet>=b;
+    $("allin").disabled=busy||b<1;
+    $("bet-edit").disabled=busy||b<1;
+    $("spin").disabled=busy||b<bet||b<1;
+    $("spin").textContent=busy?"•••":"SPIN";
+    $("to-lobby").disabled=busy;
+    const low=b<100;
+    $("refill-lobby").hidden=!low;
+    $("refill-play").hidden=!low;
+    $("refill-lobby").disabled=busy;
+    $("refill-play").disabled=busy;
+    $("pays").innerHTML=m.s.map((s,i)=>'<div class="pay"><span>'+s.repeat(3)+'</span><b>'+fmt(m.p[i]*bet)+' 💰</b></div>').join("");
+    $("pair-rule").textContent="Любые два одинаковых символа — выплата "+fmt(Math.max(1,Math.round(bet*m.pair)))+" 💰.";
   }
   function showReel(i, triple) {
-    reels[i].firstElementChild.innerHTML = triple.map((s,j) => '<div class="cell' + (j===1?' mid':'') + '">' + s + '</div>').join("");
+    const strip=reels[i].firstElementChild;
+    const cells=strip.classList.contains("roll")?[...triple,triple[0]]:triple;
+    strip.innerHTML=cells.map((s,j)=>'<div class="cell'+(j===1?' mid':'')+'">'+s+'</div>').join("");
   }
   function column(m, middle) {
     return [m.s[random(m.s.length)], middle, m.s[random(m.s.length)]];
@@ -77,7 +146,10 @@
     $("lobby").hidden = false;
     $("to-lobby").hidden = true;
     $("home").hidden = false;
-    document.documentElement.style.setProperty("--c1","#14b8a6");
+    finishCounter();clearFx();
+    document.documentElement.style.setProperty("--c1","#f0abfc");
+    document.documentElement.style.setProperty("--c2","#2b0b46");
+    document.documentElement.style.setProperty("--c3","#a21caf");
     render();
     window.scrollTo(0,0);
   }
@@ -87,9 +159,12 @@
     const m = machines[i];
     document.documentElement.style.setProperty("--c1",m.c[0]);
     document.documentElement.style.setProperty("--c2",m.c[1]);
+    document.documentElement.style.setProperty("--c3",palettes[i]);
+    finishCounter();clearFx();
+    $("bet-form").hidden=true;$("bet-error").hidden=true;
     $("machine-name").textContent = m.name;
     $("reels").classList.remove("win");
-    reels.forEach((r,j) => {r.classList.remove("miss");showReel(j,[m.s[j],m.s[j+1],m.s[(j+2)%m.s.length]]);});
+    reels.forEach((r,j) => {r.classList.remove("miss");r.firstElementChild.classList.remove("stop");showReel(j,[m.s[j],m.s[j+1],m.s[(j+2)%m.s.length]]);});
     $("result").className = "result";
     $("result").textContent = "Выигрывает средняя линия";
     $("lobby").hidden = true;
@@ -102,8 +177,12 @@
   const wait = ms => new Promise(resolve => setTimeout(resolve,ms));
   async function spin() {
     if (busy) return;
-    const m = machines[current], bet = bets[betIndex];
-    busy = true;
+    finishCounter();clearFx();
+    bet=clampBet(bet);
+    const m=machines[current], stake=bet;
+    $("bet-form").hidden=true;
+    $("bet-error").hidden=true;
+    busy=true;
     render();
     let timer;
     try {
@@ -119,35 +198,40 @@
       } else if (line[1] === line[2]) {
         multiplier = m.pair; winning = [1,2];
       }
-      const payout = Math.round(bet * multiplier);
+      const payout = multiplier > 0 ? Math.max(1,Math.round(stake * multiplier)) : 0;
       // Save the completed result before animation so leaving the page cannot lose a spin.
-      const saved = await changeBalance(b => b < bet ? null : b - bet + payout);
+      const saved = await changeBalance(b => b < stake ? null : b - stake + payout);
       if (saved === null) {
         $("result").className = "result";
         $("result").textContent = "Недостаточно монет. Уменьшите ставку или пополните баланс.";
         return;
       }
+      $("cabinet").classList.add("playing");
+      displayHold=Math.max(0,saved-payout);
+      render();
       $("reels").classList.remove("win");
       $("result").className = "result";
       $("result").textContent = "Удачи!";
-      reels.forEach(r => {r.classList.remove("miss");r.firstElementChild.classList.add("roll");});
+      reels.forEach(r => {r.classList.remove("miss");r.firstElementChild.classList.remove("stop");r.firstElementChild.classList.add("roll");});
       const stopped = new Set();
-      timer = setInterval(() => {
-        reels.forEach((_,i) => {
-          if (!stopped.has(i)) showReel(i,column(m,m.s[random(m.s.length)]));
-        });
-      },90);
+      reels.forEach((_,i)=>{
+        const c=m.s;
+        reels[i].firstElementChild.innerHTML=[...c,...c.slice(0,3)].map(s=>'<div class="cell">'+s+'</div>').join("");
+      });
       for (let i=0;i<3;i++) {
         await wait(i===0?550:350);
         stopped.add(i);
         reels[i].firstElementChild.classList.remove("roll");
         showReel(i,column(m,m.s[line[i]]));
+        void reels[i].offsetWidth;
+        reels[i].firstElementChild.classList.add("stop");
       }
       if (payout > 0) {
         $("reels").classList.add("win");
         reels.forEach((r,i) => r.classList.toggle("miss",!winning.includes(i)));
         $("result").className = "result win";
-        $("result").textContent = (winning.length===3?"Три в ряд! ":"Пара! ") + "+" + fmt(payout) + " 💰";
+        $("result").innerHTML='<strong>ВЫИГРЫШ</strong><span>'+(winning.length===3?"Три в ряд! ":"Пара! ")+"+"+fmt(payout)+" 💰</span>";
+        celebrate(payout,stake,saved);
       } else {
         $("result").textContent = "В этот раз без выигрыша. Попробуйте ещё!";
       }
@@ -155,6 +239,8 @@
       $("result").className = "result";
       $("result").textContent = "Не удалось выполнить вращение. Попробуйте ещё раз.";
     } finally {
+      $("cabinet").classList.remove("playing");
+      if(!$("balance-wrap").classList.contains("counting"))finishCounter();
       clearInterval(timer);
       reels.forEach(r => r.firstElementChild.classList.remove("roll"));
       busy = false;
@@ -163,10 +249,11 @@
   }
   async function refill() {
     if (busy) return;
+    finishCounter();
     busy = true;
     render();
     try {
-      const added = await changeBalance(b => b < Math.max(100,bets[betIndex]) ? b+1000 : null);
+      const added = await changeBalance(b => b < 100 ? b+1000 : null);
       if (added !== null && !$("play").hidden) {
         $("reels").classList.remove("win");
         reels.forEach(r => r.classList.remove("miss"));
@@ -204,23 +291,55 @@
     setBalance(getBalance());
     machines.forEach((m,i) => {
       const card = document.createElement("button");
+      card.style.setProperty("--c3",palettes[i]);
       card.type = "button";
       card.className = "card";
       card.style.setProperty("--c1",m.c[0]);
       card.style.setProperty("--c2",m.c[1]);
       card.innerHTML = '<div class="symbols">' + m.s.slice(-3).join("") + '</div><div class="name"></div><div class="info">Выигрыш до ×' + Math.max(...m.p) + '</div>';
       card.querySelector(".name").textContent = m.name;
-      card.querySelector(".symbols").innerHTML = m.s.slice(-3).map(s => '<span>'+s+'</span>').join("");
+      card.querySelector(".symbols").innerHTML='<span class="side">'+m.s[0]+'</span><span class="big">'+m.s[m.s.length-1]+'</span><span class="side">'+m.s[1]+'</span>';
       card.addEventListener("click",()=>open(i));
       $("cards").appendChild(card);
     });
     $("to-lobby").addEventListener("click",lobby);
     $("spin").addEventListener("click",spin);
-    $("less").addEventListener("click",()=>{if(!busy&&betIndex>0){betIndex--;render();}});
-    $("more").addEventListener("click",()=>{if(!busy&&betIndex<bets.length-1){betIndex++;render();}});
+    document.querySelectorAll(".bulbs").forEach(el=>{
+      for(let i=0;i<13;i++){
+        const bulb=document.createElement("i");
+        bulb.style.setProperty("--d",(-((i%3)*.3))+"s");
+        el.appendChild(bulb);
+      }
+    });
+    $("less").addEventListener("click",()=>setBet(bet-(bet<=10?1:bet<=100?10:bet<=1000?100:Math.pow(10,Math.floor(Math.log10(bet))-1))));
+    $("more").addEventListener("click",()=>setBet(bet+(bet<10?1:bet<100?10:bet<1000?100:Math.pow(10,Math.floor(Math.log10(bet))-1))));
+    $("half").addEventListener("click",()=>setBet(Math.max(1,Math.floor(bet/2))));
+    $("double").addEventListener("click",()=>setBet(bet*2));
+    $("allin").addEventListener("click",()=>setBet(getBalance()));
+    $("bet-edit").addEventListener("click",()=>{
+      if(busy)return;
+      $("bet-form").hidden=false;
+      $("bet-input").max=String(getBalance());
+      $("bet-input").value=String(bet);
+      $("bet-input").focus();
+      $("bet-input").select();
+    });
+    $("bet-cancel").addEventListener("click",()=>{$("bet-form").hidden=true;$("bet-error").hidden=true;});
+    $("bet-form").addEventListener("submit",e=>{
+      e.preventDefault();
+      if(busy)return;
+      const v=Number($("bet-input").value), b=getBalance();
+      if(!Number.isSafeInteger(v)||v<1||v>b){
+        $("bet-error").textContent="Введите целое число от 1 до "+fmt(b)+".";
+        $("bet-error").hidden=false;
+        return;
+      }
+      $("bet-form").hidden=true;
+      setBet(v);
+    });
     $("refill-lobby").addEventListener("click",refill);
     $("refill-play").addEventListener("click",refill);
-    window.addEventListener("storage",e=>{if(e.key===KEY)render();});
+    window.addEventListener("storage",e=>{if(e.key===KEY){finishCounter();render();}});
     window.addEventListener("pageshow",async e=>{
       if(e.persisted){
         try{if(await auth())render();}catch(_){ $("game").hidden=true; $("status").hidden=false; $("status-text").textContent="Не удалось проверить вход. Вернитесь в панель."; }
