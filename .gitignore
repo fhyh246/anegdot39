@@ -10,3 +10,4 @@ reports/
 *.log
 .ZAP/
 data/zap-home/
+data/cache/

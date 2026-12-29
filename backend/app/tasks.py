@@ -266,7 +266,8 @@ class ScanManager:
                 await db.add_log(
                     scan_id,
                     f"✓ {name}: находок {len(result.findings)}"
-                    + ("" if result.ok else " (с предупреждениями)"),
+                    + ("" if result.ok else " (с предупреждениями)")
+                    + (f" (из кэша, {result.cached_min} мин назад)" if result.cached_min is not None else ""),
                 )
                 await db.update_step(scan_id, tool_id, "done" if result.ok else "error")
 

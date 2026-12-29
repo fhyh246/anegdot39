@@ -49,6 +49,7 @@ class ToolResult:
     findings: list[dict]
     raw: str = ""
     error: str = ""
+    cached_min: Optional[int] = None
 
 
 def tool_available(name: str) -> bool:
@@ -1043,7 +1044,7 @@ def waves_for_mode(mode: str) -> list[list[tuple[str, str, str]]]:
     ]
 
 
-async def run_tool(tool_id: str, url: str, timeout: int) -> ToolResult:
+async def _run_tool_raw(tool_id: str, url: str, timeout: int) -> ToolResult:
     if tool_id == "headers":
         return await scan_http_headers(url, timeout)
     if tool_id == "httpx":
@@ -1077,3 +1078,41 @@ async def run_tool(tool_id: str, url: str, timeout: int) -> ToolResult:
     if tool_id == "dalfox":
         return await scan_dalfox(url, timeout)
     return ToolResult(tool_id, False, [], "", f"unknown tool {tool_id}")
+
+
+# ---- per-host cache for slow host-level checks (repeat scans get faster) ----
+CACHE_TOOLS = {"nmap", "nmap_deep", "testssl", "whatweb"}
+CACHE_TTL = 12 * 3600
+CACHE_DIR = Path(__file__).resolve().parents[2] / "data" / "cache"
+
+
+def _cache_path(tool_id: str, url: str) -> Path:
+    p = urlparse(url)
+    key = f"{tool_id}_{p.scheme}_{p.hostname}_{p.port or ''}".replace("/", "_")
+    return CACHE_DIR / f"{key}.json"
+
+
+async def run_tool(tool_id: str, url: str, timeout: int) -> ToolResult:
+    import time as _t
+    if tool_id in CACHE_TOOLS:
+        cp = _cache_path(tool_id, url)
+        try:
+            if cp.exists() and _t.time() - cp.stat().st_mtime < CACHE_TTL:
+                d = json.loads(cp.read_text())
+                age = int((_t.time() - cp.stat().st_mtime) / 60)
+                findings = d.get("findings", [])
+                for f in findings:
+                    await emit_live(f)
+                return ToolResult(tool_id, True, findings, d.get("raw", ""), "",
+                                  cached_min=age)
+        except Exception:
+            pass
+    res = await _run_tool_raw(tool_id, url, timeout)
+    if tool_id in CACHE_TOOLS and res.ok and not res.error:
+        try:
+            CACHE_DIR.mkdir(parents=True, exist_ok=True)
+            _cache_path(tool_id, url).write_text(json.dumps(
+                {"findings": res.findings, "raw": (res.raw or "")[:200000]}, ensure_ascii=False))
+        except Exception:
+            pass
+    return res
