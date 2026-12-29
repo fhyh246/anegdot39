@@ -671,6 +671,18 @@ async function renderSettings() {
         <div class="menu-chev">›</div>
       </button>
     </div>
+    <div class="panel-card pwa-hint" id="pwa-hint">
+      <div class="panel-card-h">
+        <img src="/assets/icons/icon-180.png" width="40" height="40" alt=""/>
+        <div><h3>Как добавить на экран Домой</h3>
+        <p class="muted">На iPhone или iPad</p></div>
+      </div>
+      <ol>
+        <li>Откройте эту панель в <b>Safari</b>.</li>
+        <li>Нажмите <b>Поделиться</b>.</li>
+        <li>Выберите <b>На экран «Домой»</b> и нажмите <b>Добавить</b>.</li>
+      </ol>
+    </div>
     <div class="panel-card soft" style="margin-top:16px">
       <p class="muted" style="margin:0">Отчёты HTML и PDF — в <b>Истории</b> у каждого скана.</p>
     </div>

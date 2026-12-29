@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import mimetypes
 import os
 import shutil
 import time
@@ -83,7 +84,7 @@ async def security_headers(request: Request, call_next):
     response.headers["Cache-Control"] = "no-store"
     response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
     response.headers["Content-Security-Policy"] = (
-        "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; "
+        "default-src 'self'; manifest-src 'self'; worker-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; "
         "script-src 'self'; connect-src 'self'; base-uri 'self'; form-action 'self'; "
         "frame-ancestors 'none'"
     )
@@ -475,7 +476,35 @@ def _meminfo() -> dict:
         return {}
 
 
+# PWA files at the root so the service worker can control the whole app.
+@app.get("/manifest.webmanifest")
+async def pwa_manifest():
+    return FileResponse(FRONTEND / "manifest.webmanifest", media_type="application/manifest+json")
+
+
+@app.get("/sw.js")
+async def pwa_service_worker():
+    return FileResponse(
+        FRONTEND / "sw.js",
+        media_type="application/javascript",
+        headers={"Cache-Control": "no-store", "Service-Worker-Allowed": "/"},
+    )
+
+
+@app.get("/offline.html")
+async def pwa_offline():
+    return FileResponse(FRONTEND / "offline.html", media_type="text/html; charset=utf-8")
+
+
+@app.get("/favicon.ico")
+async def favicon():
+    return FileResponse(FRONTEND / "icons" / "icon-192.png", media_type="image/png")
+
+
 # static frontend
+mimetypes.add_type("application/manifest+json", ".webmanifest")
+mimetypes.add_type("application/javascript", ".js")
+mimetypes.add_type("image/png", ".png")
 if FRONTEND.exists():
     app.mount("/assets", StaticFiles(directory=str(FRONTEND)), name="assets")
 
