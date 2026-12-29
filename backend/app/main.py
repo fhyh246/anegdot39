@@ -29,6 +29,7 @@ from .security import (
     verify_password,
 )
 from .tasks import scan_manager
+from .cleanup import cleanup_logs, cleanup_loop, get_retention_days, validate_retention
 from .tools import TOOL_PATHS, tool_available
 
 app = FastAPI(title="BLACKBOX SCANNER", docs_url=None, redoc_url=None, openapi_url=None)
@@ -52,6 +53,7 @@ class AllowIn(BaseModel):
 class ScanIn(BaseModel):
     url: str
     mode: str = "basic"
+    no_cache: bool = False
 
 
 def _client_key(request: Request) -> str:
@@ -106,10 +108,18 @@ async def startup():
             await db.add_log(s_["id"], "Сканирование прервано перезапуском сервера", "warn")
         else:
             await scan_manager.enqueue(s_["id"])
+    app.state.cleanup_task = asyncio.create_task(cleanup_loop())
 
 
 @app.on_event("shutdown")
 async def shutdown():
+    task = getattr(app.state, "cleanup_task", None)
+    if task:
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
     await scan_manager.stop()
 
 
@@ -225,6 +235,7 @@ async def get_settings(user: str = Depends(require_auth)):
         "obfuscation_delay_ms": int(raw.get("obfuscation_delay_ms", "0") or 0),
         "log_verbosity": raw.get("log_verbosity", "normal"),
         "scan_power": int(raw.get("scan_power", "2") or 2),
+        "log_retention_days": await get_retention_days(),
         "tools": tools,
     }
 
@@ -232,6 +243,12 @@ async def get_settings(user: str = Depends(require_auth)):
 @app.post("/api/settings")
 async def save_settings(body: dict, user: str = Depends(require_auth)):
     from .tools import TOOL_SETTING_IDS
+    if "log_retention_days" in body:
+        try:
+            retention = validate_retention(body["log_retention_days"])
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        await db.set_setting("log_retention_days", str(retention))
     if "obfuscation_enabled" in body:
         await db.set_setting("obfuscation_enabled", "1" if body.get("obfuscation_enabled") else "0")
     if "obfuscation_ua" in body:
@@ -251,6 +268,11 @@ async def save_settings(body: dict, user: str = Depends(require_auth)):
     return await get_settings(user)
 
 
+
+
+@app.post("/api/cleanup")
+async def cleanup_now(user: str = Depends(require_auth)):
+    return await cleanup_logs(user)
 
 
 # ---- Telegram notifications ----
@@ -320,7 +342,7 @@ async def create_scan(body: ScanIn, user: str = Depends(require_auth)):
     # concurrency soft check
     if scan_manager.active_count >= settings.max_concurrent_scans and scan_manager._queue.qsize() >= 5:
         raise HTTPException(429, "Очередь переполнена, подождите")
-    scan_id = await db.create_scan(normalized, body.mode)
+    scan_id = await db.create_scan(normalized, body.mode, no_cache=body.no_cache)
     await db.audit(user, "scan_create", f"id={scan_id} url={normalized} mode={body.mode}")
     await scan_manager.enqueue(scan_id)
     return {"id": scan_id, "url": normalized, "mode": body.mode}

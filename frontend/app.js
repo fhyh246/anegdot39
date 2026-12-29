@@ -253,6 +253,7 @@ async function renderNew(force) {
       ${modeCard("advanced", "Расширенный", "Базовый + crawl, Nuclei, TLS. Глубже, дольше.")}
       ${modeCard("deep", "Глубокий", "Максимум: Nikto, расширенные шаблоны и порты. Есть лимиты времени и нагрузки.")}
     </div>
+    <label class="no-cache-option"><input type="checkbox" id="scan-no-cache"/><span>Без кэша</span></label>
     <p class="muted" id="eta-hint">${state._etaHint || "Оценка времени появится после первых сканов."}</p>
     <button class="btn primary" id="btn-start">Запустить</button>
     <p id="scan-error" class="error" hidden></p>
@@ -280,7 +281,7 @@ async function startScan() {
   try {
     const data = await api("/api/scans", {
       method: "POST",
-      body: JSON.stringify({ url, mode: state.mode }),
+      body: JSON.stringify({ url, mode: state.mode, no_cache: !!$("#scan-no-cache")?.checked }),
     });
     state.currentScan = { id: data.id, status: "queued" };
     state.liveScanId = data.id;
@@ -382,7 +383,7 @@ function attachSSE(scanId) {
     if (data.steps) {
       $("#live-steps").innerHTML = data.steps.map((st) => `
         <li><span class="dot ${st.status}"></span>
-          <div><div>${escapeHtml(st.name)}</div>
+          <div><div>${escapeHtml(st.name)}${st.cached ? ' <span class="cache-label">из кэша</span>' : ""}</div>
           <div class="muted">${STATUS_RU[st.status] || st.status} · ${escapeHtml(st.tool)}</div></div>
         </li>`).join("");
     }
@@ -550,6 +551,7 @@ async function openScan(id) {
         <div class="card"><div class="num">${(summary.by_severity||{}).Medium||0}</div><div class="lbl">Medium</div></div>
         <div class="card"><div class="num">${data.findings.length}</div><div class="lbl">Всего</div></div>
       </div>
+      ${(data.steps || []).length ? '<details class="panel-card" style="margin-bottom:12px"><summary>Этапы сканирования</summary><ul class="steps">' + data.steps.map((st) => '<li><span class="dot ' + escapeHtml(st.status) + '"></span><div><div>' + escapeHtml(st.name) + (st.cached ? ' <span class="cache-label">из кэша</span>' : '') + '</div><div class="muted">' + (STATUS_RU[st.status] || escapeHtml(st.status)) + ' · ' + escapeHtml(st.tool) + '</div></div></li>').join('') + '</ul></details>' : ""}
       <div>${data.findings.map((f) => findingCard(f)).join("") || "<p class='muted'>Находок нет</p>"}</div>
     `;
     bindReportScore(data);
@@ -936,6 +938,23 @@ async function renderPower() {
         </label>
       </section>
 
+      <section class="panel-card">
+        <div class="panel-card-h">
+          <span class="panel-ico">🧹</span>
+          <div>
+            <h3>Очистка логов</h3>
+            <p class="muted">Автоматически при запуске сервера и каждые 6 часов. Сканы, находки, статистика и отчёты сохраняются.</p>
+          </div>
+        </div>
+        <label class="field-block">Хранить подробные логи, дней
+          <input type="number" class="retention-input" id="log-retention" min="1" max="3650" step="1" required value="${Number(st.log_retention_days) || 3}"/>
+        </label>
+        <div class="row">
+          <button type="button" class="btn secondary" id="btn-cleanup-now">Очистить сейчас</button>
+        </div>
+        <p id="cleanup-msg" class="muted" aria-live="polite"></p>
+      </section>
+
       <button class="btn primary" id="btn-save-settings">Сохранить</button>
       <p id="obf-msg" class="muted save-msg"></p>
     `;
@@ -948,13 +967,48 @@ async function renderPower() {
     $("#obf-delay").addEventListener("input", () => {
       $("#obf-delay-val").textContent = $("#obf-delay").value;
     });
+    const readRetention = () => {
+      const input = $("#log-retention");
+      const value = Number(input.value);
+      if (!input.value.trim() || !Number.isInteger(value) || value < 1 || value > 3650) {
+        throw new Error("Срок хранения должен быть целым числом от 1 до 3650 дней");
+      }
+      return value;
+    };
+    $("#btn-cleanup-now").addEventListener("click", async () => {
+      const btn = $("#btn-cleanup-now");
+      const msg = $("#cleanup-msg");
+      btn.disabled = true;
+      msg.textContent = "Очищаю…";
+      try {
+        const days = readRetention();
+        await api("/api/settings", { method: "POST", body: JSON.stringify({ log_retention_days: days }) });
+        const r = await api("/api/cleanup", { method: "POST" });
+        if (!r.deleted_logs && !r.deleted_cache_files) {
+          msg.textContent = "Старых логов нет. Освобождено 0 Б.";
+        } else {
+          let text = "Удалено записей лога: " + r.deleted_logs + ".";
+          if (r.deleted_cache_files) text += " Удалено файлов кэша: " + r.deleted_cache_files + ".";
+          text += " Освобождено: " + fmtBytes(r.freed_bytes) + ".";
+          if (r.vacuum_skipped_busy) text += " Сжатие базы пропущено, пока идёт сканирование.";
+          if (r.vacuum_error) text += " Не удалось сжать базу данных. Подробности в журнале сервера.";
+          msg.textContent = text;
+        }
+      } catch (ex) {
+        msg.textContent = ex.message;
+      } finally {
+        btn.disabled = false;
+      }
+    });
     $("#btn-save-settings").addEventListener("click", async () => {
       try {
+        const retention = readRetention();
         const tools = {};
         $$(".tool-en").forEach((el) => { tools[el.dataset.id] = el.checked; });
         await api("/api/settings", {
           method: "POST",
           body: JSON.stringify({
+            log_retention_days: retention,
             obfuscation_enabled: $("#obf-on").checked,
             obfuscation_ua: $("#obf-ua").checked,
             obfuscation_delay_ms: Number($("#obf-delay").value),
@@ -991,6 +1045,12 @@ function fmtTime(iso) {
   try {
     return new Date(iso).toLocaleTimeString("ru-RU", { timeZone: "Europe/Kaliningrad", hour12: false });
   } catch { return ""; }
+}
+function fmtBytes(n) {
+  n = Math.max(0, Number(n) || 0);
+  if (n < 1024) return n + " Б";
+  if (n < 1024 * 1024) return (n / 1024).toFixed(1) + " КБ";
+  return (n / (1024 * 1024)).toFixed(2) + " МБ";
 }
 function fmtSec(s) {
   s = Math.max(0, Math.floor(s));

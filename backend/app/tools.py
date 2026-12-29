@@ -1488,7 +1488,7 @@ async def _run_tool_raw(tool_id: str, url: str, timeout: int) -> ToolResult:
 
 # ---- per-host cache for slow host-level checks (repeat scans get faster) ----
 CACHE_TOOLS = {"nmap", "nmap_deep", "testssl", "whatweb", "wafw00f", "sslyze", "subfinder"}
-CACHE_TTL = 12 * 3600
+CACHE_TTL = 24 * 3600
 CACHE_DIR = Path(__file__).resolve().parents[2] / "data" / "cache"
 
 
@@ -1500,7 +1500,7 @@ def _cache_path(tool_id: str, url: str) -> Path:
 
 async def run_tool(tool_id: str, url: str, timeout: int) -> ToolResult:
     import time as _t
-    if tool_id in CACHE_TOOLS:
+    if tool_id in CACHE_TOOLS and not (SCAN_OPTS.get() or {}).get("no_cache", False):
         cp = _cache_path(tool_id, url)
         try:
             if cp.exists() and _t.time() - cp.stat().st_mtime < CACHE_TTL:

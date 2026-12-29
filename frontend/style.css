@@ -428,3 +428,9 @@ input:focus { outline: none; border-color: rgba(20,184,166,.6); box-shadow: 0 0 
 .offline-card img { border-radius:22px; }
 .offline-card h1 { font-size:1.35rem; margin:16px 0 8px; }
 .offline-retry { display:block; box-sizing:border-box; text-decoration:none; margin-top:18px; }
+
+/* --- v17: cache and log retention --- */
+.no-cache-option { display:flex; align-items:center; gap:10px; margin:14px 0; cursor:pointer; }
+.no-cache-option input[type=checkbox] { width:20px; height:20px; margin:0; padding:0; accent-color:var(--accent); flex:none; }
+.cache-label { display:inline-block; margin-left:6px; padding:1px 7px; border:1px solid var(--border); border-radius:999px; font-size:11px; font-weight:400; color:inherit; opacity:.8; white-space:nowrap; }
+.retention-input { max-width:140px; }

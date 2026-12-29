@@ -20,6 +20,7 @@ class ScanManager:
         self._running = False
         self._lock = asyncio.Lock()
         self.active_count = 0
+        self.vacuuming = False
 
     async def start(self) -> None:
         if self._running:
@@ -48,6 +49,8 @@ class ScanManager:
             scan_id = await self._queue.get()
             try:
                 self.active_count += 1
+                while self.vacuuming:
+                    await asyncio.sleep(0.1)
                 await self._run_scan(scan_id)
             except Exception as e:
                 await db.update_scan(
@@ -101,7 +104,10 @@ class ScanManager:
             "user_agent": None,
             "power": power,
             "tools": tools,
+            "no_cache": bool(scan.get("no_cache", 0)),
         }
+        if opts["no_cache"]:
+            await db.add_log(scan_id, "Режим без кэша: все проверки выполняются заново")
         await db.add_log(scan_id, f"Мощность: {['', 'мягкая', 'обычная', 'жёсткая'][power]}")
         if opts["enabled"]:
             try:
@@ -237,7 +243,10 @@ class ScanManager:
                 + ("" if result.ok else " (с предупреждениями)")
                 + (f" (из кэша, {result.cached_min} мин назад)" if result.cached_min is not None else ""),
             )
-            await db.update_step(scan_id, tool_id, "done" if result.ok else "error")
+            await db.update_step(
+                scan_id, tool_id, "done" if result.ok else "error",
+                cached=result.cached_min is not None,
+            )
             await _bump()
             return result
 

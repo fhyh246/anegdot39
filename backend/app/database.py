@@ -135,6 +135,12 @@ class Database:
                 await db.execute("ALTER TABLE scans ADD COLUMN score INTEGER")
             if "grade" not in cols:
                 await db.execute("ALTER TABLE scans ADD COLUMN grade TEXT")
+            cur = await db.execute("PRAGMA table_info(scans)")
+            if "no_cache" not in {r[1] for r in await cur.fetchall()}:
+                await db.execute("ALTER TABLE scans ADD COLUMN no_cache INTEGER NOT NULL DEFAULT 0")
+            cur = await db.execute("PRAGMA table_info(scan_steps)")
+            if "cached" not in {r[1] for r in await cur.fetchall()}:
+                await db.execute("ALTER TABLE scan_steps ADD COLUMN cached INTEGER NOT NULL DEFAULT 0")
             await db.commit()
             # Idempotent backfill of completed scans that predate security scores.
             await db.execute("BEGIN IMMEDIATE")
@@ -233,12 +239,12 @@ class Database:
             )
             await db.commit()
 
-    async def create_scan(self, target_url: str, mode: str) -> int:
+    async def create_scan(self, target_url: str, mode: str, no_cache: bool = False) -> int:
         async with self._conn() as db:
             await self._prepare(db)
             cur = await db.execute(
-                "INSERT INTO scans(target_url, mode, status, progress, started_at) VALUES(?,?,?,?,?)",
-                (target_url, mode, "queued", 0, _now()),
+                "INSERT INTO scans(target_url, mode, status, progress, started_at, no_cache) VALUES(?,?,?,?,?,?)",
+                (target_url, mode, "queued", 0, _now(), 1 if no_cache else 0),
             )
             await db.commit()
             return cur.lastrowid
@@ -366,18 +372,18 @@ class Database:
                 )
             await db.commit()
 
-    async def update_step(self, scan_id: int, tool: str, status: str) -> None:
+    async def update_step(self, scan_id: int, tool: str, status: str, cached: bool = False) -> None:
         async with self._conn() as db:
             await self._prepare(db)
             if status == "running":
                 await db.execute(
-                    "UPDATE scan_steps SET status=?, started_at=? WHERE scan_id=? AND tool=?",
+                    "UPDATE scan_steps SET status=?, cached=0, started_at=? WHERE scan_id=? AND tool=?",
                     (status, _now(), scan_id, tool),
                 )
             else:
                 await db.execute(
-                    "UPDATE scan_steps SET status=?, finished_at=? WHERE scan_id=? AND tool=?",
-                    (status, _now(), scan_id, tool),
+                    "UPDATE scan_steps SET status=?, finished_at=?, cached=? WHERE scan_id=? AND tool=?",
+                    (status, _now(), 1 if cached else 0, scan_id, tool),
                 )
             await db.commit()
 
