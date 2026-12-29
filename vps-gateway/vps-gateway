@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+set -euo pipefail
+SELF=$(readlink -f "${BASH_SOURCE[0]}")
+DIR=$(dirname "$SELF")
+cmd=${1:-help}
+if (( $# )); then shift; fi
+case "$cmd" in
+  add-client|mitm-on|mitm-off|capture|status|uninstall)
+    exec "$DIR/$cmd.sh" "$@" ;;
+  help|-h|--help)
+    cat <<'EOF'
+Использование: vps-gateway КОМАНДА [параметры]
+  add-client NAME   добавить клиента или показать его QR-код
+  mitm-on           включить расшифровку HTTPS через mitmproxy
+  mitm-off          выключить mitmproxy
+  capture ...       запись или просмотр трафика (capture --help)
+  status            состояние шлюза
+  uninstall         удалить шлюз
+Скрипты находятся в /usr/local/lib/vps-gateway/. Запускайте от root.
+EOF
+    ;;
+  *) echo "Неизвестная команда: $cmd" >&2; exit 1 ;;
+esac

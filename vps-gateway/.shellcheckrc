@@ -1,0 +1,4 @@
+external-sources=true
+source-path=SCRIPTDIR
+# A && B || C is used only for conditions where any false condition is an error.
+disable=SC2015
