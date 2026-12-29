@@ -16,6 +16,10 @@ if [[ -f logs/server.pid ]]; then
     sleep 1
   fi
 fi
+# Общая локальная нейросеть; запускается отдельно и не перезапускается вместе со сканером.
+if [[ -x "${BBS_OLLAMA_DIR:-/workspace/ollama}/bin/ollama" ]]; then
+  ( bash ./scripts/ollama-start.sh >> logs/ollama-start.log 2>&1 < /dev/null & )
+fi
 nohup .venv/bin/python -m uvicorn app.main:app \
   --app-dir backend \
   --host 0.0.0.0 \

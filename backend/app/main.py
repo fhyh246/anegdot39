@@ -32,6 +32,7 @@ from .tasks import scan_manager
 from .remediation import enrich_finding
 from .cleanup import cleanup_logs, cleanup_loop, get_retention_days, validate_retention
 from .tools import TOOL_PATHS, tool_available
+from . import ai
 
 app = FastAPI(title="BLACKBOX SCANNER", docs_url=None, redoc_url=None, openapi_url=None)
 
@@ -101,6 +102,7 @@ async def security_headers(request: Request, call_next):
 @app.on_event("startup")
 async def startup():
     await db.init()
+    await ai.init()
     await scan_manager.start()
     # recover scans left over from a previous server process
     for s_ in (await db.dashboard_stats())["active"]:
@@ -117,6 +119,7 @@ async def startup():
 
 @app.on_event("shutdown")
 async def shutdown():
+    await ai.shutdown()
     await monitor_module.monitor.stop()
     from .telegram_bot import bot
     await bot.stop()
@@ -128,6 +131,9 @@ async def shutdown():
         except asyncio.CancelledError:
             pass
     await scan_manager.stop()
+
+
+app.include_router(ai.make_router(require_auth))
 
 
 @app.post("/api/login")

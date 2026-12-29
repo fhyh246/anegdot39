@@ -86,6 +86,12 @@ async def cleanup_logs(actor: str = "system") -> dict:
                 )
                 deleted_logs = max(0, cur.rowcount)
                 await cur.close()
+                if await _scalar(conn, "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='ai_turns'"):
+                    ai_cutoff = datetime.now(timezone.utc) - timedelta(days=min(3, days))
+                    await conn.execute(
+                        "DELETE FROM ai_turns WHERE julianday(ts) < julianday(?)",
+                        (ai_cutoff.isoformat(),),
+                    )
                 await conn.execute("COMMIT")
             except BaseException:
                 if conn.in_transaction:

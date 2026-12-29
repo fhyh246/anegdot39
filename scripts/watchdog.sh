@@ -13,9 +13,25 @@ log(){ echo "$(date '+%F %T') $*" >> "$LOG"; }
 alive(){ [[ -f "$1" ]] && kill -0 "$(cat "$1" 2>/dev/null)" 2>/dev/null; }
 pub_fail=0
 log "сторож запущен (PID $$)"
+ensure_ollama(){
+  if [[ -x "${BBS_OLLAMA_DIR:-/workspace/ollama}/bin/ollama" ]]; then
+    if curl -fs -m 3 --noproxy '*' http://127.0.0.1:11434/api/tags >/dev/null 2>&1; then
+      ollama_fail=0
+    else
+      ollama_fail=$(( ${ollama_fail:-0} + 1 ))
+      if (( ollama_fail >= 2 )); then
+        log "Ollama не отвечает — запускаю"
+        bash ./scripts/ollama-start.sh >> "$LOG" 2>&1 < /dev/null || true
+        ollama_fail=0
+      fi
+    fi
+  fi
+  return 0
+}
 ensure_bot(){ ./scripts/tg-poller-start.sh --watch >> "$LOG" 2>&1 || true; }
 while true; do
   ensure_bot
+  ensure_ollama
   now=$(date +%s)
   if [[ -n "${last_tick:-}" ]] && (( now - last_tick > 120 )); then
     log "машина была на паузе $((now - last_tick)) с — проверяю туннель сразу"

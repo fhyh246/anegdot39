@@ -67,6 +67,7 @@ function showApp() {
 }
 
 function logout(callApi = true) {
+  if (window.BlackboxAI) window.BlackboxAI.reset();
   if (callApi && state.token) api("/api/logout", { method: "POST" }).catch(() => {});
   state.token = "";
   localStorage.removeItem("bbs_token");
@@ -102,7 +103,7 @@ $$("#tabbar .tab").forEach((btn) => {
   btn.addEventListener("click", () => setTab(btn.dataset.tab));
 });
 
-function setTab(tab) {
+function setTab(tab, skipAiLoad = false) {
   if (window.BlackboxMonitor && tab !== "monitor") window.BlackboxMonitor.leave();
   state.tab = tab;
   $$("#tabbar .tab").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
@@ -117,6 +118,7 @@ function setTab(tab) {
     power: "view-power",
     site: "view-site",
     monitor: "view-monitor",
+    ai: "view-ai",
   };
   const id = map[tab] || "view-dash";
   $(`#${id}`).classList.add("active");
@@ -133,6 +135,8 @@ function setTab(tab) {
   if (tab === "server") renderServer();
   if (tab === "settings") renderSettings();
   if (tab === "power") renderPower();
+  if (tab !== "ai" && window.BlackboxAI) window.BlackboxAI.leave();
+  if (tab === "ai" && window.BlackboxAI && !skipAiLoad) window.BlackboxAI.open();
   if (tab === "monitor") {
     $$("#tabbar .tab").forEach((b) => b.classList.toggle("active", b.dataset.tab === "settings"));
     if (window.BlackboxMonitor) window.BlackboxMonitor.render();
@@ -146,6 +150,7 @@ async function renderDash() {
     const d = await api("/api/dashboard");
     el.innerHTML = `
       <h2>Дашборд</h2>
+      <button type="button" class="ai-dash" data-ai-action="open"><span class="ai-dash-icon">✦</span><span><b>ИИ-помощник</b><small>Спросить о ваших сайтах и отчётах</small></span><span class="ai-dash-arrow">›</span></button>
       <div class="cards dash-cards">
         <div class="card rise" style="--i:0"><div class="num">${d.sites_scanned}</div><div class="lbl">Сканов всего</div></div>
         <div class="card rise" style="--i:1"><div class="num">${d.findings_total}</div><div class="lbl">Находок всего</div></div>
@@ -537,6 +542,7 @@ async function renderHistory() {
 }
 
 async function openScan(id) {
+  if (window.BlackboxAI) window.BlackboxAI.leave();
   state.tab = "report";
   $$("#tabbar .tab").forEach((b) => b.classList.remove("active"));
   $$("#main .view").forEach((v) => v.classList.remove("active"));
@@ -563,6 +569,7 @@ async function openScan(id) {
         <a class="btn secondary" href="/api/scans/${id}/report.pdf" target="_blank">PDF</a>
         <button class="btn danger" id="btn-del-report">Удалить</button>
       </div>
+      <button type="button" class="btn secondary ai-report-btn" data-ai-action="summary" data-scan="${Number(id)}">✦ Разобрать отчёт с ИИ</button>
       ${scorePanel(data)}
       <div class="cards" style="margin:12px 0">
         <div class="card"><div class="num">${(summary.by_severity||{}).Critical||0}</div><div class="lbl">Critical</div></div>
@@ -614,7 +621,7 @@ function findingCard(f, fresh) {
       <p><small>URL: ${escapeHtml(f.url || "")}</small></p>
       ${f.impact ? `<p><strong>Влияние:</strong> ${escapeHtml(f.impact)}</p>` : ""}
       ${f.evidence ? `<p><strong>Доказательство:</strong></p><pre class="ev">${escapeHtml(f.evidence)}</pre>` : ""}
-      ${window.BlackboxFix ? window.BlackboxFix.cardButton(f) : ""}
+      <div class="ai-finding-actions">${window.BlackboxFix ? window.BlackboxFix.cardButton(f) : ""}${window.BlackboxAI ? window.BlackboxAI.cardButton(f) : ""}</div>
       ${f.url && /^https?:/.test(f.url) ? `<a class="btn secondary" href="${escapeHtml(f.url)}" target="_blank" rel="noopener noreferrer">Открыть URL</a>` : ""}
     </div>
   </details>`;
@@ -662,6 +669,12 @@ async function renderSettings() {
     <h2>Ещё</h2>
     <p class="muted page-sub" style="margin-top:-6px;margin-bottom:14px">Настройки лаборатории</p>
     <div class="menu-list">
+      <button type="button" class="menu-card" data-ai-action="open">
+        <div class="menu-icon tint-teal">✦</div>
+        <div class="menu-text"><div class="title">ИИ-помощник</div>
+        <div class="sub">Локальная нейросеть: объяснение отчётов и исправлений</div></div>
+        <div class="menu-chev">›</div>
+      </button>
       <button type="button" class="menu-card" id="goto-power">
         <div class="menu-icon tint-teal">⚡</div>
         <div class="menu-text">
