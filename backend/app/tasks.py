@@ -7,6 +7,7 @@ from typing import Optional
 
 from .config import settings
 from .database import db
+from .notify import notify_done, notify_finding
 from .tools import LIVE_SINK, SCAN_OPTS, run_tool, steps_for_mode, tool_available, waves_for_mode
 
 
@@ -168,6 +169,7 @@ class ScanManager:
 
             async def _sink(f: dict, _sid=scan_id):
                 if await db.add_finding(_sid, f):
+                    asyncio.create_task(notify_finding(_sid, url, f))
                     if f.get("severity") in ("Critical", "High"):
                         await db.add_log(
                             _sid,
@@ -220,7 +222,10 @@ class ScanManager:
             if result.error:
                 await db.add_log(scan_id, f"{tool_id}: {result.error}", "warn")
             for finding in result.findings:
-                if await db.add_finding(scan_id, finding) and finding.get("severity") in ("Critical", "High"):
+                _added = await db.add_finding(scan_id, finding)
+                if _added:
+                    asyncio.create_task(notify_finding(scan_id, url, finding))
+                if _added and finding.get("severity") in ("Critical", "High"):
                     await db.add_log(
                         scan_id,
                         f"⚠ {finding.get('severity')}: {finding.get('title')} — {finding.get('url', '')}",
@@ -334,6 +339,7 @@ class ScanManager:
         )
         await db.update_avg_duration(mode, duration)
         await db.bump_lifetime_on_done(scan_id)
+        asyncio.create_task(notify_done(scan_id, url, mode, int(duration), summary["by_severity"]))
         await db.add_log(scan_id, f"Готово за {int(duration)}с, находок: {len(findings)}")
         await db.audit("system", "scan_done", f"id={scan_id} findings={len(findings)}")
 

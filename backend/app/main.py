@@ -251,6 +251,62 @@ async def save_settings(body: dict, user: str = Depends(require_auth)):
 
 
 
+# ---- Telegram notifications ----
+@app.get("/api/telegram")
+async def tg_get(user: str = Depends(require_auth)):
+    from .notify import tg_config
+    c = await tg_config()
+    tok = c["token"]
+    return {
+        "enabled": c["enabled"], "chat_id": c["chat_id"], "min_sev": c["min_sev"],
+        "on_done": c["on_done"], "has_token": bool(tok),
+        "token_hint": (tok[:6] + "…" + tok[-4:]) if len(tok) > 12 else "",
+    }
+
+
+@app.post("/api/telegram")
+async def tg_save(body: dict, user: str = Depends(require_auth)):
+    if "token" in body and body["token"] is not None:
+        tok = str(body["token"]).strip()
+        if tok and (":" not in tok or len(tok) < 30):
+            raise HTTPException(400, "Похоже на неверный токен бота (формат 123456:ABC…)")
+        await db.set_setting("tg_token", tok)
+    if "chat_id" in body:
+        await db.set_setting("tg_chat_id", str(body.get("chat_id") or "").strip())
+    if "enabled" in body:
+        await db.set_setting("tg_enabled", "1" if body.get("enabled") else "0")
+    if "on_done" in body:
+        await db.set_setting("tg_on_done", "1" if body.get("on_done") else "0")
+    if body.get("min_sev") in ("Critical", "High", "Medium", "Low", "Informational"):
+        await db.set_setting("tg_min_sev", body["min_sev"])
+    await db.audit(user, "telegram_update", "")
+    return await tg_get(user)
+
+
+@app.post("/api/telegram/detect")
+async def tg_detect(user: str = Depends(require_auth)):
+    from .notify import tg_config, tg_detect_chat
+    c = await tg_config()
+    if not c["token"]:
+        raise HTTPException(400, "Сначала сохраните токен бота")
+    try:
+        chat_id, name = await tg_detect_chat(c["token"])
+    except Exception as e:
+        raise HTTPException(400, str(e))
+    await db.set_setting("tg_chat_id", chat_id)
+    return {"chat_id": chat_id, "name": name}
+
+
+@app.post("/api/telegram/test")
+async def tg_test(user: str = Depends(require_auth)):
+    from .notify import tg_config, tg_send
+    c = await tg_config()
+    ok, err = await tg_send(c["token"], c["chat_id"], "✅ <b>BLACKBOX SCANNER</b>\nТестовое уведомление. Всё работает.")
+    if not ok:
+        raise HTTPException(400, f"Не отправилось: {err}")
+    return {"ok": True}
+
+
 @app.post("/api/scans")
 async def create_scan(body: ScanIn, user: str = Depends(require_auth)):
     if body.mode not in ("basic", "advanced", "deep"):

@@ -646,6 +646,14 @@ async function renderSettings() {
         </div>
         <div class="menu-chev">›</div>
       </button>
+      <button type="button" class="menu-card" id="goto-tg">
+        <div class="menu-icon tint-blue">✈️</div>
+        <div class="menu-text">
+          <div class="title">Telegram-уведомления</div>
+          <div class="sub">Находки и итоги сканов в Telegram</div>
+        </div>
+        <div class="menu-chev">›</div>
+      </button>
       <button type="button" class="menu-card" id="goto-pass">
         <div class="menu-icon tint-amber">🔑</div>
         <div class="menu-text">
@@ -662,6 +670,68 @@ async function renderSettings() {
   $("#goto-power").addEventListener("click", () => setTab("power"));
   $("#goto-allow").addEventListener("click", () => renderAllowPage());
   $("#goto-pass").addEventListener("click", () => renderPassPage());
+  $("#goto-tg").addEventListener("click", () => renderTgPage());
+}
+
+async function renderTgPage() {
+  const el = $("#view-settings");
+  let c;
+  try { c = await api("/api/telegram"); } catch (ex) { toast(ex.message); return; }
+  const sevs = [["Critical", "Только Critical"], ["High", "High и выше"], ["Medium", "Medium и выше"], ["Low", "Low и выше"]];
+  el.innerHTML = `
+    <div class="page-head"><button type="button" class="btn ghost back-btn" id="back-settings">‹</button><div><h2>Telegram</h2><p class="muted page-sub">Уведомления о находках</p></div></div>
+    <div class="panel-card">
+      <ol class="muted tg-steps">
+        <li>В Telegram откройте <b>@BotFather</b> → <code>/newbot</code> → скопируйте токен.</li>
+        <li>Вставьте токен ниже и сохраните.</li>
+        <li>Напишите своему боту <code>/start</code>, затем нажмите «Найти мой чат».</li>
+      </ol>
+      <label>Токен бота
+        <input id="tg-token" autocomplete="off" placeholder="${c.has_token ? "сохранён: " + escapeHtml(c.token_hint) : "123456789:AA…"}"/>
+      </label>
+      <button class="btn secondary" id="tg-save-token">Сохранить токен</button>
+      <label>Chat ID
+        <input id="tg-chat" value="${escapeHtml(c.chat_id || "")}" placeholder="появится после «Найти мой чат»"/>
+      </label>
+      <div class="row2">
+        <button class="btn secondary" id="tg-detect">Найти мой чат</button>
+        <button class="btn secondary" id="tg-test">Тест</button>
+      </div>
+    </div>
+    <div class="panel-card" style="margin-top:12px">
+      <div class="tool-row"><span class="tool-name">Уведомления включены</span>
+        <label class="toggle"><input type="checkbox" id="tg-en" ${c.enabled ? "checked" : ""}/><span class="toggle-ui"></span></label></div>
+      <div class="tool-row"><span class="tool-name">Итог по окончании скана</span>
+        <label class="toggle"><input type="checkbox" id="tg-done" ${c.on_done ? "checked" : ""}/><span class="toggle-ui"></span></label></div>
+      <label class="field-block">Какие находки слать сразу
+        <select id="tg-sev">${sevs.map(([v, l]) => `<option value="${v}" ${c.min_sev === v ? "selected" : ""}>${l}</option>`).join("")}</select>
+      </label>
+      <p class="muted" style="font-size:.78rem;margin:8px 0 0">Не больше 15 мгновенных сообщений на скан, дальше только итог.</p>
+    </div>
+    <p id="tg-msg" class="muted save-msg"></p>`;
+  const msg = (t) => { $("#tg-msg").textContent = t; };
+  const save = async (patch) => { try { await api("/api/telegram", { method: "POST", body: JSON.stringify(patch) }); msg("Сохранено"); } catch (ex) { msg(ex.message); } };
+  $("#back-settings").addEventListener("click", () => renderSettings());
+  $("#tg-save-token").addEventListener("click", async () => {
+    const v = $("#tg-token").value.trim();
+    if (!v) return msg("Вставьте токен");
+    await save({ token: v });
+    renderTgPage();
+  });
+  $("#tg-chat").addEventListener("change", (e) => save({ chat_id: e.target.value.trim() }));
+  $("#tg-detect").addEventListener("click", async () => {
+    try {
+      const r = await api("/api/telegram/detect", { method: "POST" });
+      $("#tg-chat").value = r.chat_id;
+      msg(`Найден чат ${r.name ? "«" + r.name + "» " : ""}${r.chat_id}`);
+    } catch (ex) { msg(ex.message); }
+  });
+  $("#tg-test").addEventListener("click", async () => {
+    try { await api("/api/telegram/test", { method: "POST" }); msg("Тест отправлен — проверьте Telegram"); } catch (ex) { msg(ex.message); }
+  });
+  $("#tg-en").addEventListener("change", (e) => save({ enabled: e.target.checked }));
+  $("#tg-done").addEventListener("change", (e) => save({ on_done: e.target.checked }));
+  $("#tg-sev").addEventListener("change", (e) => save({ min_sev: e.target.value }));
 }
 
 async function renderAllowPage() {
