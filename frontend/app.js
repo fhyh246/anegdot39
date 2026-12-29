@@ -124,12 +124,26 @@ async function renderDash() {
         <div class="card"><div class="num">${d.critical_high}</div><div class="lbl">Critical / High</div></div>
         <div class="card"><div class="num">${d.server.active_scans}</div><div class="lbl">Активных</div></div>
       </div>
+      <div id="dash-resume"></div>
       <h3 style="margin-top:18px">Сейчас</h3>
       <div class="list" id="dash-active"></div>
       <h3 style="margin-top:18px">Последние</h3>
       <div class="list" id="dash-recent"></div>
     `;
     const act = $("#dash-active");
+    const live = (d.active || []).filter((x) => ["queued", "running"].includes(x.status));
+    const resume = $("#dash-resume");
+    if (live.length) {
+      const a = live[0];
+      state.currentScan = a;
+      state.liveScanId = a.id;
+      localStorage.setItem("bbs_live_scan", String(a.id));
+      resume.innerHTML = `<button class="btn primary" id="btn-resume-scan">▶ Вернуться к скану #${a.id} (${a.progress || 0}%)</button>
+        <p class="muted">${escapeHtml(a.target_url)} · ${MODE_RU[a.mode] || a.mode}</p>`;
+      $("#btn-resume-scan").addEventListener("click", () => { setTab("new"); });
+    } else {
+      resume.innerHTML = "";
+    }
     if (!d.active.length) act.innerHTML = "<p class='muted'>Нет активных сканов</p>";
     else act.innerHTML = d.active.map(scanItem).join("");
     $("#dash-recent").innerHTML = d.recent.map(scanItem).join("") || "<p class='muted'>Пока пусто</p>";
@@ -155,16 +169,15 @@ function bindScanOpen(node) {
 
 async function renderNew(force) {
   const el = $("#view-new");
-  if (force) {
-    // fall through to form
-  } else {
+  if (!force) {
+    el.innerHTML = `<h2>Скан</h2><p class="muted">Проверяю активные сканы на сервере…</p>`;
     let liveId = (state.currentScan && ["queued", "running"].includes(state.currentScan.status))
       ? state.currentScan.id
       : state.liveScanId;
-    // always ask server for active scans — phone may not have localStorage for scans started elsewhere
     try {
       const d = await api("/api/dashboard");
-      const a = (d.active || []).find((x) => ["queued", "running"].includes(x.status));
+      const actives = (d.active || []).filter((x) => ["queued", "running"].includes(x.status));
+      const a = actives[0];
       if (a) {
         state.currentScan = a;
         state.liveScanId = a.id;
@@ -175,11 +188,13 @@ async function renderNew(force) {
       state._etaHint = (avg.basic || avg.advanced || avg.deep)
         ? `Оценка: базовый ≈ ${fmtSec(avg.basic || 120)}, расширенный ≈ ${fmtSec(avg.advanced || 400)}, глубокий ≈ ${fmtSec(avg.deep || 1800)}`
         : null;
-    } catch {}
+    } catch (ex) {
+      el.innerHTML = `<h2>Скан</h2><p class="error">Не смог проверить активные: ${escapeHtml(ex.message)}</p>
+        <button class="btn secondary" id="btn-retry-live">Повторить</button>`;
+      $("#btn-retry-live")?.addEventListener("click", () => renderNew(false));
+      return;
+    }
     if (liveId) {
-      if ($("#live-bar") && state.es && String(state.liveScanId) === String(liveId) && el.contains($("#live-bar"))) {
-        return;
-      }
       renderLive(el, liveId);
       return;
     }
