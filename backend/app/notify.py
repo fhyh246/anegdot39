@@ -62,7 +62,9 @@ def severity_counts(counts: dict | None) -> str:
 
 def public_url() -> str:
     try:
-        url = (LOGS / "public_url.txt").read_text(encoding="utf-8").strip().rstrip("/")
+        perm = LOGS.parent / "data" / "permanent_url.txt"
+        src = perm if perm.exists() and perm.read_text(encoding="utf-8").strip() else LOGS / "public_url.txt"
+        url = src.read_text(encoding="utf-8").strip().rstrip("/")
         p = urlsplit(url)
         if p.scheme in ("http", "https") and p.netloc and not p.username and not p.password:
             return url

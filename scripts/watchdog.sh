@@ -30,6 +30,7 @@ ensure_ollama(){
 }
 ensure_bot(){ ./scripts/tg-poller-start.sh --watch >> "$LOG" 2>&1 || true; }
 while true; do
+  "$ROOT/scripts/named-tunnel.sh" >/dev/null 2>&1 || true
   ensure_bot
   ensure_ollama
   now=$(date +%s)

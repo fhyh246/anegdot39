@@ -53,7 +53,7 @@ class Service:
         self.initial_pid = ""
 
     def url(self) -> str:
-        url = read_text(self.root / "logs" / "public_url.txt").rstrip("/")
+        url = (read_text(self.root / "data" / "permanent_url.txt").strip() or read_text(self.root / "logs" / "public_url.txt")).rstrip("/")
         try:
             p = urllib.parse.urlsplit(url)
             if p.scheme in ("http", "https") and p.netloc and not p.username and not p.password:
