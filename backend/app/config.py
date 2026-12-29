@@ -30,8 +30,8 @@ class Settings(BaseSettings):
     budget_basic: int = 8 * 60
     budget_advanced: int = 35 * 60
     budget_deep: int = 120 * 60
-    tool_timeout_basic: int = 120
-    tool_timeout_advanced: int = 420
+    tool_timeout_basic: int = 90
+    tool_timeout_advanced: int = 300
     tool_timeout_deep: int = 900
     cors_origins: list[str] = ["*"]  # tightened after first login via tunnel URL
 

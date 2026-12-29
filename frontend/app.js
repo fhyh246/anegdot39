@@ -124,11 +124,11 @@ async function renderDash() {
     const d = await api("/api/dashboard");
     el.innerHTML = `
       <h2>Дашборд</h2>
-      <div class="cards">
-        <div class="card"><div class="num">${d.sites_scanned}</div><div class="lbl">Проверок</div></div>
-        <div class="card"><div class="num">${d.findings_total}</div><div class="lbl">Находок</div></div>
-        <div class="card"><div class="num">${d.critical_high}</div><div class="lbl">Critical / High</div></div>
-        <div class="card"><div class="num">${d.server.active_scans}</div><div class="lbl">Активных</div></div>
+      <div class="cards dash-cards">
+        <div class="card rise" style="--i:0"><div class="num">${d.sites_scanned}</div><div class="lbl">Проверок</div></div>
+        <div class="card rise" style="--i:1"><div class="num">${d.findings_total}</div><div class="lbl">Находок</div></div>
+        <div class="card rise" style="--i:2"><div class="num">${d.critical_high}</div><div class="lbl">Critical / High</div></div>
+        <div class="card rise" style="--i:3"><div class="num">${d.server.active_scans}</div><div class="lbl">Активных</div></div>
       </div>
       <div id="dash-resume"></div>
       <h3 style="margin-top:18px">Сейчас</h3>
@@ -151,23 +151,24 @@ async function renderDash() {
       resume.innerHTML = "";
     }
     if (!d.active.length) act.innerHTML = "<p class='muted'>Нет активных сканов</p>";
-    else act.innerHTML = d.active.map(scanItem).join("");
-    $("#dash-recent").innerHTML = d.recent.map(scanItem).join("") || "<p class='muted'>Пока пусто</p>";
+    else act.innerHTML = d.active.map((s) => scanItem(s, { delete: false })).join("");
+    $("#dash-recent").innerHTML = d.recent.map((s) => scanItem(s, { delete: false })).join("") || "<p class='muted'>Пока пусто</p>";
     $$("#dash-active .item, #dash-recent .item").forEach(bindScanOpen);
   } catch (ex) {
     el.innerHTML = `<h2>Дашборд</h2><p class="error">${ex.message}</p>`;
   }
 }
 
-function scanItem(s) {
-  return `<div class="item" data-id="${s.id}">
+function scanItem(s, opts) {
+  const withDel = !!(opts && opts.delete);
+  return `<div class="item card-soft" data-id="${s.id}">
     <div class="item-main">
       <div class="title">${escapeHtml(s.target_url)}</div>
       <div class="sub">${MODE_RU[s.mode] || s.mode} · ${fmtDate(s.started_at)} · #${s.id}</div>
     </div>
     <div class="item-actions">
       <span class="badge ${s.status}">${STATUS_RU[s.status] || s.status}</span>
-      <button type="button" class="btn danger btn-del-scan" title="Удалить" aria-label="Удалить">🗑</button>
+      ${withDel ? `<button type="button" class="icon-btn danger btn-del-scan" title="Удалить" aria-label="Удалить"><span aria-hidden="true">×</span></button>` : `<span class="chev" aria-hidden="true">›</span>`}
     </div>
   </div>`;
 }
@@ -185,9 +186,12 @@ function bindScanOpen(node) {
         state.liveScanId = null;
         state.currentScan = null;
       }
-      toast(`Скан #${id} удалён`);
-      if (state.tab === "history") renderHistory();
-      else if (state.tab === "dash") renderDash();
+      node.classList.add("leaving");
+      setTimeout(() => {
+        node.remove();
+        toast(`Скан #${id} удалён`);
+        if (state.tab === "dash") renderDash();
+      }, 280);
     } catch (ex) {
       toast(ex.message);
     }
@@ -491,7 +495,7 @@ async function renderHistory() {
   el.innerHTML = "<h2>История</h2><p class='muted'>Загрузка…</p>";
   try {
     const scans = await api("/api/scans");
-    el.innerHTML = `<h2>История</h2><div class="list">${scans.map(scanItem).join("") || "<p class='muted'>Пока пусто</p>"}</div>`;
+    el.innerHTML = `<h2>История</h2><div class="list">${scans.map((s) => scanItem(s, { delete: true })).join("") || "<p class='muted'>Пока пусто</p>"}</div>`;
     $$("#view-history .item").forEach(bindScanOpen);
   } catch (ex) {
     el.innerHTML = `<h2>История</h2><p class="error">${ex.message}</p>`;

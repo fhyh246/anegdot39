@@ -141,7 +141,13 @@ async def run_cmd(
             argv = argv + ["-H", f"User-Agent: {ua}"]
         run_env["HTTP_USER_AGENT"] = ua
     delay_ms = int(opts.get("delay_ms") or 0)
-    if delay_ms > 0:
+    # Skip delay for local/non-HTTP binaries — saves seconds across waves
+    binname0 = Path(argv[0]).name.lower() if argv else ""
+    skip_delay = binname0 in {
+        "nmap", "whatweb", "nuclei", "subfinder", "gitleaks", "sslyze",
+        "wafw00f", "sqlmap.py", "commix.py", "python3", "zap.sh", "testssl.sh",
+    }
+    if delay_ms > 0 and not skip_delay:
         await asyncio.sleep(min(delay_ms, 5000) / 1000.0)
     try:
         proc = await asyncio.create_subprocess_exec(
@@ -1118,7 +1124,7 @@ async def scan_sslyze(url: str, timeout: int) -> ToolResult:
     import tempfile, os as _os
     jf = tempfile.NamedTemporaryFile("w", suffix=".json", delete=False).name
     argv = [TOOL_PATHS["sslyze"], f"--json_out={jf}", "--sslv2", "--sslv3",
-            "--tlsv1", "--tlsv1_1", "--heartbleed", "--robot", f"{host}:443"]
+            "--tlsv1", "--tlsv1_1", "--heartbleed", f"{host}:443"]
     code, out, err = await run_cmd(argv, timeout)
     findings: list[dict] = []
     try:
@@ -1166,7 +1172,7 @@ async def scan_subfinder(url: str, timeout: int) -> ToolResult:
     host = host_of(url)
     if not host:
         return ToolResult("subfinder", False, [], "", "no host")
-    argv = [TOOL_PATHS["subfinder"], "-d", host, "-silent", "-all"]
+    argv = [TOOL_PATHS["subfinder"], "-d", host, "-silent", "-timeout", "30", "-max-time", "45"]
     code, out, err = await run_cmd(argv, timeout)
     subs = [l.strip() for l in (out or "").splitlines() if l.strip()]
     findings: list[dict] = []
@@ -1219,9 +1225,10 @@ async def scan_sqlmap(url: str, timeout: int) -> ToolResult:
         return ToolResult("sqlmap", False, [], "", "sqlmap not installed")
     path = TOOL_PATHS["sqlmap"]
     argv = (["python3", path] if path.endswith(".py") else [path]) + [
-        "-u", url, "--batch", "--crawl=1", "--level=1", "--risk=1",
-        "--random-agent", "--technique=BEUST", "--threads=4",
-        "--timeout=10", "--retries=1", "--disable-coloring", "--flush-session",
+        "-u", url, "--batch", "--crawl=0", "--level=1", "--risk=1",
+        "--smart", "--skip-waf", "--random-agent", "--technique=BEU",
+        "--threads=6", "--timeout=8", "--retries=0", "--disable-coloring",
+        "--flush-session", "--parse-errors",
     ]
     code, out, err = await run_cmd(argv, timeout)
     text = (out or "") + "\n" + (err or "")
@@ -1249,8 +1256,8 @@ async def scan_commix(url: str, timeout: int) -> ToolResult:
         return ToolResult("commix", False, [], "", "commix not installed")
     path = TOOL_PATHS["commix"]
     argv = (["python3", path] if path.endswith(".py") else [path]) + [
-        "-u", url, "--batch", "--crawl=1", "--random-agent", "--timeout=10",
-        "--skip-heuristics", "--level=1",
+        "-u", url, "--batch", "--crawl=0", "--random-agent", "--timeout=8",
+        "--skip-heuristics", "--level=1", "--technique=classic",
     ]
     code, out, err = await run_cmd(argv, timeout)
     text = (out or "") + "\n" + (err or "")
@@ -1339,10 +1346,14 @@ def waves_for_mode(mode: str) -> list[list[tuple[str, str, str]]]:
                 ("Открытый .git", "gitleaks", "Проверяю доступность .git и утечки"),
                 ("Веб-сервер (Nikto)", "nikto", "Ищу типичные ошибки конфигурации Nikto"),
             ],
-            [("OWASP ZAP baseline", "zap", "Пассивный + быстрый активный скан ZAP")],
-            [("XSS (dalfox)", "dalfox", "Ищу отражённый XSS")],
-            [("SQL-инъекции (sqlmap)", "sqlmap", "Проверяю параметры на SQLi")],
-            [("Инъекции команд (commix)", "commix", "Проверяю на инъекции команд ОС")],
+            [
+                ("OWASP ZAP baseline", "zap", "Пассивный + быстрый активный скан ZAP"),
+                ("XSS (dalfox)", "dalfox", "Ищу отражённый XSS"),
+            ],
+            [
+                ("SQL-инъекции (sqlmap)", "sqlmap", "Проверяю параметры на SQLi"),
+                ("Инъекции команд (commix)", "commix", "Проверяю на инъекции команд ОС"),
+            ],
             [("Порты подробно", "nmap_deep", "Расширенное сканирование портов")],
         ]
     return _filter_waves(waves)
@@ -1397,7 +1408,7 @@ async def _run_tool_raw(tool_id: str, url: str, timeout: int) -> ToolResult:
 
 
 # ---- per-host cache for slow host-level checks (repeat scans get faster) ----
-CACHE_TOOLS = {"nmap", "nmap_deep", "testssl", "whatweb"}
+CACHE_TOOLS = {"nmap", "nmap_deep", "testssl", "whatweb", "wafw00f", "sslyze", "subfinder"}
 CACHE_TTL = 12 * 3600
 CACHE_DIR = Path(__file__).resolve().parents[2] / "data" / "cache"
 
