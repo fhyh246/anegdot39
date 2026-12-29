@@ -119,7 +119,7 @@ function setTab(tab) {
 
 async function renderDash() {
   const el = $("#view-dash");
-  el.innerHTML = "<h2>Дашборд</h2><p class='muted'>Загрузка…</p>";
+  if (!el.dataset.ready) el.innerHTML = "<h2>Дашборд</h2><div class='skeleton'></div><div class='skeleton'></div><div class='skeleton'></div>";
   try {
     const d = await api("/api/dashboard");
     el.innerHTML = `
@@ -160,6 +160,7 @@ async function renderDash() {
     sitesEl.innerHTML = sites.map((s) => scanItem(s, { delete: false })).join("") || "<p class='muted'>Пока нет сканов</p>";
     $("#dash-recent").innerHTML = d.recent.map((s) => scanItem(s, { delete: false })).join("") || "<p class='muted'>Пока пусто</p>";
     $$("#dash-active .item, #dash-sites .item, #dash-recent .item").forEach(bindScanOpen);
+    el.dataset.ready = "1";
   } catch (ex) {
     el.innerHTML = `<h2>Дашборд</h2><p class="error">${ex.message}</p>`;
   }
@@ -498,11 +499,12 @@ function estimateElapsed(s) {
 
 async function renderHistory() {
   const el = $("#view-history");
-  el.innerHTML = "<h2>История</h2><p class='muted'>Загрузка…</p>";
+  if (!el.dataset.ready) el.innerHTML = "<h2>История</h2><div class='skeleton'></div><div class='skeleton'></div>";
   try {
     const scans = await api("/api/scans");
     el.innerHTML = `<h2>История</h2><div class="list">${scans.map((s) => scanItem(s, { delete: true })).join("") || "<p class='muted'>Пока пусто</p>"}</div>`;
     $$("#view-history .item").forEach(bindScanOpen);
+    el.dataset.ready = "1";
   } catch (ex) {
     el.innerHTML = `<h2>История</h2><p class="error">${ex.message}</p>`;
   }

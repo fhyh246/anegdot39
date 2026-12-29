@@ -1,14 +1,14 @@
 <!DOCTYPE html>
 <html lang="ru">
 <head>
-  <meta name="bbs-build" content="12"/>
+  <meta name="bbs-build" content="13"/>
   <meta http-equiv="Cache-Control" content="no-store"/>
   <meta charset="utf-8"/>
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/>
   <meta name="apple-mobile-web-app-capable" content="yes"/>
   <meta name="theme-color" content="#0b0d10"/>
   <title>BLACKBOX SCANNER</title>
-  <link rel="stylesheet" href="/assets/style.css?v=12"/>
+  <link rel="stylesheet" href="/assets/style.css?v=13"/>
 </head>
 <body>
   <div id="app">
@@ -27,7 +27,7 @@
     </section>
 
     <header id="topbar" hidden>
-      <div class="brand">⬡ BLACKBOX</div>
+      <div class="brand"><span class="brand-mark">⬡</span> BLACKBOX<span class="brand-sub">scanner</span></div>
       <button id="btn-logout" class="btn ghost">Выйти</button>
     </header>
 
@@ -42,13 +42,13 @@
     </main>
 
     <nav id="tabbar" hidden>
-      <button data-tab="dash" class="tab active"><span>📊</span>Дашборд</button>
-      <button data-tab="new" class="tab"><span>▶</span>Скан</button>
-      <button data-tab="history" class="tab"><span>🕐</span>История</button>
-      <button data-tab="server" class="tab"><span>🖥</span>Сервер</button>
-      <button data-tab="settings" class="tab"><span>⚙</span>Ещё</button>
+      <button data-tab="dash" class="tab active"><i class="ti"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="9" rx="2"/><rect x="14" y="3" width="7" height="5" rx="2"/><rect x="14" y="12" width="7" height="9" rx="2"/><rect x="3" y="16" width="7" height="5" rx="2"/></svg></i><b>Дашборд</b></button>
+      <button data-tab="new" class="tab"><i class="ti"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M10 8.5v7l6-3.5z" class="fill"/></svg></i><b>Скан</b></button>
+      <button data-tab="history" class="tab"><i class="ti"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></i><b>История</b></button>
+      <button data-tab="server" class="tab"><i class="ti"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="6" rx="2"/><rect x="4" y="14" width="16" height="6" rx="2"/><path d="M8 7h.01M8 17h.01"/></svg></i><b>Сервер</b></button>
+      <button data-tab="settings" class="tab"><i class="ti"><svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.6" class="fill"/><circle cx="12" cy="12" r="1.6" class="fill"/><circle cx="19" cy="12" r="1.6" class="fill"/></svg></i><b>Ещё</b></button>
     </nav>
   </div>
-  <script src="/assets/app.js?v=12"></script>
+  <script src="/assets/app.js?v=13"></script>
 </body>
 </html>
