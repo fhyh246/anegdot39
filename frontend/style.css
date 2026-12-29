@@ -126,3 +126,5 @@ input[type=range] { width:100%; accent-color:var(--accent); }
 .item-main { flex:1; min-width:0; cursor:pointer; }
 .item-actions { display:flex; align-items:center; gap:8px; flex-shrink:0; }
 .btn-del-scan { padding:6px 10px; min-width:auto; }
+
+.tool-toggles { display:flex; flex-direction:column; gap:4px; margin:8px 0 12px; }

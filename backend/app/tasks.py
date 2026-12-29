@@ -86,7 +86,22 @@ class ScanManager:
         raw_ua = await db.get_setting("obfuscation_ua", "1")
         raw_delay = await db.get_setting("obfuscation_delay_ms", "0")
         raw_on = await db.get_setting("obfuscation_enabled", "0")
-        opts = {"enabled": raw_on == "1", "delay_ms": 0, "user_agent": None}
+        try:
+            power = max(1, min(3, int(await db.get_setting("scan_power", "2"))))
+        except ValueError:
+            power = 2
+        tools = {}
+        from .tools import TOOL_SETTING_IDS
+        for tid in TOOL_SETTING_IDS:
+            tools[tid] = (await db.get_setting(f"tool_enabled_{tid}", "1")) == "1"
+        opts = {
+            "enabled": raw_on == "1",
+            "delay_ms": 0,
+            "user_agent": None,
+            "power": power,
+            "tools": tools,
+        }
+        await db.add_log(scan_id, f"Мощность: {['', 'мягкая', 'обычная', 'жёсткая'][power]}")
         if opts["enabled"]:
             try:
                 opts["delay_ms"] = max(0, min(2000, int(raw_delay or 0)))

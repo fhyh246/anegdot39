@@ -190,23 +190,36 @@ async def del_allowlist(item_id: int, user: str = Depends(require_auth)):
 
 @app.get("/api/settings")
 async def get_settings(user: str = Depends(require_auth)):
+    from .tools import TOOL_SETTING_IDS, TOOL_SETTING_LABELS
     keys = [
         "obfuscation_enabled",
         "obfuscation_ua",
         "obfuscation_delay_ms",
         "log_verbosity",
-    ]
+        "scan_power",
+    ] + [f"tool_enabled_{t}" for t in TOOL_SETTING_IDS]
     raw = await db.get_settings_map(keys)
+    tools = {
+        t: {
+            "id": t,
+            "label": TOOL_SETTING_LABELS.get(t, t),
+            "enabled": raw.get(f"tool_enabled_{t}", "1") == "1",
+        }
+        for t in TOOL_SETTING_IDS
+    }
     return {
         "obfuscation_enabled": raw.get("obfuscation_enabled", "0") == "1",
         "obfuscation_ua": raw.get("obfuscation_ua", "1") == "1",
         "obfuscation_delay_ms": int(raw.get("obfuscation_delay_ms", "0") or 0),
         "log_verbosity": raw.get("log_verbosity", "normal"),
+        "scan_power": int(raw.get("scan_power", "2") or 2),
+        "tools": tools,
     }
 
 
 @app.post("/api/settings")
 async def save_settings(body: dict, user: str = Depends(require_auth)):
+    from .tools import TOOL_SETTING_IDS
     if "obfuscation_enabled" in body:
         await db.set_setting("obfuscation_enabled", "1" if body.get("obfuscation_enabled") else "0")
     if "obfuscation_ua" in body:
@@ -216,6 +229,12 @@ async def save_settings(body: dict, user: str = Depends(require_auth)):
         await db.set_setting("obfuscation_delay_ms", str(v))
     if "log_verbosity" in body and body["log_verbosity"] in ("quiet", "normal", "verbose"):
         await db.set_setting("log_verbosity", body["log_verbosity"])
+    if "scan_power" in body:
+        await db.set_setting("scan_power", str(max(1, min(3, int(body.get("scan_power") or 2)))))
+    if isinstance(body.get("tools"), dict):
+        for tid, val in body["tools"].items():
+            if tid in TOOL_SETTING_IDS:
+                await db.set_setting(f"tool_enabled_{tid}", "1" if val else "0")
     await db.audit(user, "settings_update", str(body)[:200])
     return await get_settings(user)
 

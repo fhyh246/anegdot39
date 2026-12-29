@@ -628,15 +628,22 @@ async function renderSettings() {
       <label>Новый<input id="pw-new" type="password"/></label>
       <button class="btn secondary" id="btn-pw">Сохранить пароль</button>
       <p id="pw-msg" class="muted"></p>
+      <h3 style="margin-top:22px">Мощность сканирования</h3>
+      <p class="muted">Общая нагрузка на цель. Режим (базовый/расширенный/глубокий) по-прежнему выбирает набор инструментов.</p>
+      <label>Сила: <b id="power-val">обычная</b>
+        <input type="range" id="scan-power" min="1" max="3" step="1" value="2"/>
+      </label>
+      <p class="muted" id="power-hint">Обычная — баланс скорости и аккуратности.</p>
+      <h3 style="margin-top:22px">Инструменты</h3>
+      <p class="muted">Включай/выключай приложения по отдельности. Выключенные не запускаются ни в одном режиме.</p>
+      <div id="tool-toggles" class="tool-toggles"></div>
       <h3 style="margin-top:22px">Обфускация трафика</h3>
-      <p class="muted">Мягкая маскировка запросов сканера. Не обходит защиту цели и не ломает whitelist.</p>
+      <p class="muted">Мягкая маскировка запросов сканера.</p>
       <label class="switch-row"><input type="checkbox" id="obf-on"/> Включить обфускацию</label>
       <label class="switch-row"><input type="checkbox" id="obf-ua"/> Случайный User-Agent</label>
       <label>Пауза между запросами: <b id="obf-delay-val">0</b> мс
         <input type="range" id="obf-delay" min="0" max="800" step="50" value="0"/>
       </label>
-      <button class="btn secondary" id="btn-obf">Сохранить</button>
-      <p id="obf-msg" class="muted"></p>
       <h3 style="margin-top:22px">Логи</h3>
       <label>Подробность
         <select id="log-verb">
@@ -645,9 +652,17 @@ async function renderSettings() {
           <option value="verbose">Подробные</option>
         </select>
       </label>
+      <button class="btn primary" id="btn-save-settings" style="margin-top:16px">Сохранить настройки</button>
+      <p id="obf-msg" class="muted"></p>
       <h3 style="margin-top:22px">Отчёты</h3>
-      <p class="muted">Откройте любой скан в Истории — там HTML и PDF. Кириллица в PDF уже с нормальным шрифтом.</p>
+      <p class="muted">Откройте любой скан в Истории — там HTML и PDF.</p>
     `;
+    const powerLabel = (n) => ({1:"мягкая",2:"обычная",3:"жёсткая"}[n] || "обычная");
+    const powerHint = (n) => ({
+      1: "Мягкая — меньше запросов, дольше, аккуратнее к сайту.",
+      2: "Обычная — баланс скорости и аккуратности.",
+      3: "Жёсткая — быстрее и плотнее (Nuclei и др.). Не гоняй так на хрупких сайтах.",
+    }[n] || "");
     try {
       const st = await api("/api/settings");
       $("#obf-on").checked = !!st.obfuscation_enabled;
@@ -655,12 +670,26 @@ async function renderSettings() {
       $("#obf-delay").value = st.obfuscation_delay_ms || 0;
       $("#obf-delay-val").textContent = String(st.obfuscation_delay_ms || 0);
       $("#log-verb").value = st.log_verbosity || "normal";
+      $("#scan-power").value = st.scan_power || 2;
+      $("#power-val").textContent = powerLabel(Number(st.scan_power || 2));
+      $("#power-hint").textContent = powerHint(Number(st.scan_power || 2));
+      const box = $("#tool-toggles");
+      box.innerHTML = Object.values(st.tools || {}).map((t) =>
+        `<label class="switch-row"><input type="checkbox" class="tool-en" data-id="${t.id}" ${t.enabled ? "checked" : ""}/> ${escapeHtml(t.label)}</label>`
+      ).join("");
     } catch {}
     $("#obf-delay").addEventListener("input", () => {
       $("#obf-delay-val").textContent = $("#obf-delay").value;
     });
-    $("#btn-obf").addEventListener("click", async () => {
+    $("#scan-power").addEventListener("input", () => {
+      const n = Number($("#scan-power").value);
+      $("#power-val").textContent = powerLabel(n);
+      $("#power-hint").textContent = powerHint(n);
+    });
+    $("#btn-save-settings").addEventListener("click", async () => {
       try {
+        const tools = {};
+        $$(".tool-en").forEach((el) => { tools[el.dataset.id] = el.checked; });
         await api("/api/settings", {
           method: "POST",
           body: JSON.stringify({
@@ -668,9 +697,12 @@ async function renderSettings() {
             obfuscation_ua: $("#obf-ua").checked,
             obfuscation_delay_ms: Number($("#obf-delay").value),
             log_verbosity: $("#log-verb").value,
+            scan_power: Number($("#scan-power").value),
+            tools,
           }),
         });
         $("#obf-msg").textContent = "Сохранено";
+        toast("Настройки сохранены");
       } catch (ex) {
         $("#obf-msg").textContent = ex.message;
       }

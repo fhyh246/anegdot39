@@ -16,6 +16,35 @@ import contextvars
 LIVE_SINK: contextvars.ContextVar = contextvars.ContextVar("LIVE_SINK", default=None)
 SCAN_OPTS: contextvars.ContextVar = contextvars.ContextVar("SCAN_OPTS", default=None)
 
+# Tools the user can toggle in Settings (logical ids used in waves)
+TOOL_SETTING_IDS = [
+    "headers", "httpx", "nmap", "paths", "cors", "whatweb",
+    "nuclei", "katana", "ffuf", "testssl", "nikto", "zap", "dalfox", "nmap_deep",
+]
+TOOL_SETTING_LABELS = {
+    "headers": "HTTP-заголовки",
+    "httpx": "httpx",
+    "nmap": "Nmap (порты)",
+    "paths": "Чувствительные пути",
+    "cors": "CORS",
+    "whatweb": "WhatWeb",
+    "nuclei": "Nuclei",
+    "katana": "Katana (crawl)",
+    "ffuf": "ffuf (dirs)",
+    "testssl": "testssl (TLS)",
+    "nikto": "Nikto",
+    "zap": "OWASP ZAP",
+    "dalfox": "Dalfox (XSS)",
+    "nmap_deep": "Nmap подробно",
+}
+
+def tool_setting_key(tool_id: str) -> str:
+    # nuclei_basic / nuclei_deep → nuclei
+    if tool_id.startswith("nuclei"):
+        return "nuclei"
+    return tool_id
+
+
 
 async def emit_live(finding: dict) -> None:
     sink = LIVE_SINK.get()
@@ -558,6 +587,22 @@ async def scan_katana(url: str, timeout: int) -> ToolResult:
     return ToolResult("katana", code == 0 or bool(urls), findings, out or err, err if code != 0 and not urls else "")
 
 
+def _nuclei_rate(intensity: str) -> int:
+    opts = SCAN_OPTS.get() or {}
+    power = int(opts.get("power") or 2)  # 1 soft, 2 normal, 3 hard
+    base = {"basic": 50, "advanced": 80, "deep": 120}.get(intensity, 80)
+    mult = {1: 0.5, 2: 1.0, 3: 1.6}.get(power, 1.0)
+    return max(10, int(base * mult))
+
+
+def _nuclei_conc(intensity: str) -> int:
+    opts = SCAN_OPTS.get() or {}
+    power = int(opts.get("power") or 2)
+    base = {"basic": 10, "advanced": 20, "deep": 30}.get(intensity, 20)
+    mult = {1: 0.5, 2: 1.0, 3: 1.5}.get(power, 1.0)
+    return max(5, int(base * mult))
+
+
 async def scan_nuclei(url: str, timeout: int, intensity: str = "basic") -> ToolResult:
     # severity filter by mode
     sev = "critical,high" if intensity == "basic" else "critical,high,medium"
@@ -566,8 +611,8 @@ async def scan_nuclei(url: str, timeout: int, intensity: str = "basic") -> ToolR
     argv = [
         TOOL_PATHS["nuclei"], "-u", url, "-jsonl", "-silent", "-nc",
         "-severity", sev,
-        "-rate-limit", "120" if intensity == "deep" else "80",
-        "-c", "30" if intensity == "deep" else "20",
+        "-rate-limit", str(_nuclei_rate(intensity)),
+        "-c", str(_nuclei_conc(intensity)),
         "-timeout", "10",
         "-retries", "1",
     ]
@@ -1018,6 +1063,24 @@ def steps_for_mode(mode: str) -> list[tuple[str, str, str]]:
     return [step for wave in waves_for_mode(mode) for step in wave]
 
 
+
+def _filter_waves(waves: list[list[tuple[str, str, str]]]) -> list[list[tuple[str, str, str]]]:
+    opts = SCAN_OPTS.get() or {}
+    enabled = opts.get("tools")  # dict tool_key -> bool; None = all on
+    out = []
+    for wave in waves:
+        kept = []
+        for step in wave:
+            key = tool_setting_key(step[1])
+            if enabled is None or enabled.get(key, True):
+                kept.append(step)
+        if kept:
+            out.append(kept)
+    if not out:
+        # never empty: keep headers
+        out = [[("HTTP-заголовки безопасности", "headers", "Проверяю обязательные security-заголовки ответа")]]
+    return out
+
 def waves_for_mode(mode: str) -> list[list[tuple[str, str, str]]]:
     """Waves run sequentially; tools inside a wave run in parallel.
 
@@ -1035,12 +1098,12 @@ def waves_for_mode(mode: str) -> list[list[tuple[str, str, str]]]:
         ("Fingerprint стека", "whatweb", "Определяю CMS/фреймворки WhatWeb"),
     ]
     if mode == "basic":
-        return [
+        waves = [
             light,
             [("Известные уязвимости", "nuclei_basic", "Гоняю Nuclei по CVE/XSS/SQLi (critical+high)")],
         ]
-    if mode == "advanced":
-        return [
+    elif mode == "advanced":
+        waves = [
             light,
             [("Известные уязвимости", "nuclei", "Nuclei critical→medium (один прогон, без intrusive)")],
             [
@@ -1049,20 +1112,21 @@ def waves_for_mode(mode: str) -> list[list[tuple[str, str, str]]]:
                 ("TLS/SSL", "testssl", "Проверяю протоколы и шифры TLS"),
             ],
         ]
-    # deep
-    return [
-        light,
-        [("Nuclei полный", "nuclei_deep", "Полный набор шаблонов Nuclei (один прогон)")],
-        [
-            ("Обход сайта", "katana", "Собираю карту URL (crawl)"),
-            ("Перебор каталогов", "ffuf", "Ищу скрытые пути словарём ffuf"),
-            ("TLS/SSL", "testssl", "Проверяю протоколы и шифры TLS"),
-            ("Веб-сервер (Nikto)", "nikto", "Ищу типичные ошибки конфигурации Nikto"),
-        ],
-        [("OWASP ZAP baseline", "zap", "Пассивный + быстрый активный скан ZAP")],
-        [("XSS (dalfox)", "dalfox", "Ищу отражённый XSS")],
-        [("Порты подробно", "nmap_deep", "Расширенное сканирование портов")],
-    ]
+    else:
+        waves = [
+            light,
+            [("Nuclei полный", "nuclei_deep", "Полный набор шаблонов Nuclei (один прогон)")],
+            [
+                ("Обход сайта", "katana", "Собираю карту URL (crawl)"),
+                ("Перебор каталогов", "ffuf", "Ищу скрытые пути словарём ffuf"),
+                ("TLS/SSL", "testssl", "Проверяю протоколы и шифры TLS"),
+                ("Веб-сервер (Nikto)", "nikto", "Ищу типичные ошибки конфигурации Nikto"),
+            ],
+            [("OWASP ZAP baseline", "zap", "Пассивный + быстрый активный скан ZAP")],
+            [("XSS (dalfox)", "dalfox", "Ищу отражённый XSS")],
+            [("Порты подробно", "nmap_deep", "Расширенное сканирование портов")],
+        ]
+    return _filter_waves(waves)
 
 
 async def _run_tool_raw(tool_id: str, url: str, timeout: int) -> ToolResult:
