@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import time
 import re
 import shutil
 import tempfile
@@ -18,11 +19,13 @@ SCAN_OPTS: contextvars.ContextVar = contextvars.ContextVar("SCAN_OPTS", default=
 
 # Tools the user can toggle in Settings (logical ids used in waves)
 TOOL_SETTING_IDS = [
+    "availability",
     "headers", "httpx", "nmap", "paths", "cors", "whatweb",
     "nuclei", "katana", "ffuf", "testssl", "nikto", "zap", "dalfox", "nmap_deep",
     "wafw00f", "sslyze", "subfinder", "gitleaks", "sqlmap", "commix",
 ]
 TOOL_SETTING_LABELS = {
+    "availability": "Простая проверка доступности (HTTP + HTTPS)",
     "headers": "HTTP-заголовки",
     "httpx": "httpx",
     "nmap": "Nmap (порты)",
@@ -44,6 +47,11 @@ TOOL_SETTING_LABELS = {
     "sqlmap": "sqlmap (SQLi)",
     "commix": "commix (команд. инъекции)",
 }
+
+def tool_default(tool_id: str) -> str:
+    # The optional availability-only module is off unless the user enables it.
+    return "0" if tool_id == "availability" else "1"
+
 
 def tool_setting_key(tool_id: str) -> str:
     # nuclei_basic / nuclei_deep → nuclei
@@ -448,6 +456,91 @@ async def scan_whatweb(url: str, timeout: int) -> ToolResult:
             "status": "confirmed",
         })
     return ToolResult("whatweb", code == 0 or bool(tech), findings, out or err, err if code != 0 and not tech else "")
+
+
+async def scan_availability(url: str, timeout: int) -> ToolResult:
+    """One sequential GET over HTTP and one over HTTPS; no external tools."""
+    import ipaddress
+    from urllib.parse import urlsplit, urlunsplit
+    import httpx
+    from .database import db
+    from .security import is_blocked_ip, resolve_host_ips, validate_scan_target
+
+    findings = []
+    responded = 0
+    limit = max(1, min(5, timeout))
+    parsed = urlsplit(url)
+
+    async with httpx.AsyncClient(
+        timeout=httpx.Timeout(limit),
+        follow_redirects=False,
+        trust_env=False,
+        limits=httpx.Limits(max_connections=1, max_keepalive_connections=0),
+    ) as client:
+        for scheme in ("http", "https"):
+            host = parsed.hostname or ""
+            port = parsed.port if scheme == parsed.scheme else None
+            host_part = f"[{host}]" if ":" in host else host
+            authority = host_part + (f":{port}" if port else "")
+            target = urlunsplit((scheme, authority, parsed.path or "/", parsed.query, ""))
+            started = time.monotonic()
+            severity = "Informational"
+            impact = "Информация о доступности сайта."
+            remediation = "Не требуется."
+            try:
+                async with asyncio.timeout(limit):
+                    allowed = [a["host"] for a in await db.list_allowlist()]
+                    ok, err, _ = await asyncio.to_thread(validate_scan_target, target, allowed)
+                    if not ok:
+                        raise ValueError(err)
+                    ips = await asyncio.to_thread(resolve_host_ips, host)
+                    if not ips:
+                        raise ValueError("Не удалось разрешить DNS хоста")
+                    if any(is_blocked_ip(ip) for ip in ips):
+                        raise ValueError("DNS указывает на внутренний адрес")
+                    ips.sort(key=lambda x: ipaddress.ip_address(x).version != 4)
+                    ip = ips[0]
+                    ip_part = f"[{ip}]" if ":" in ip else ip
+                    pinned = urlunsplit((
+                        scheme, ip_part + (f":{port}" if port else ""),
+                        parsed.path or "/", parsed.query, "",
+                    ))
+                    client.cookies.clear()
+                    async with client.stream(
+                        "GET", pinned,
+                        headers={"Host": authority, "User-Agent": "BLACKBOX-SCANNER/1.0"},
+                        extensions={"sni_hostname": host.encode("idna").decode("ascii")},
+                    ) as response:
+                        status = response.status_code
+                        location = response.headers.get("location", "")
+                responded += 1
+                elapsed = round((time.monotonic() - started) * 1000)
+                title = f"{scheme.upper()}: сайт ответил, статус {status}"
+                description = f"Один GET-запрос к {target}. Ответ за {elapsed} мс."
+                evidence = f"HTTP {status}"
+                if location:
+                    evidence += f"; перенаправление на {location[:500]} (переход не выполнялся)"
+                if status >= 500:
+                    severity = "Low"
+                    impact = "Сервер отвечает ошибкой, сайт может быть недоступен пользователям."
+                    remediation = "Проверьте работу веб-сервера и приложения."
+            except (httpx.HTTPError, OSError, ValueError, TimeoutError) as e:
+                title = f"{scheme.upper()}: сайт не ответил"
+                reason = f"Тайм-аут {limit} с" if isinstance(e, TimeoutError) else f"{type(e).__name__}: {e}"
+                description = f"Запрос к {target} не выполнен. {reason}"[:700]
+                evidence = type(e).__name__
+                severity = "Low"
+                impact = "Сайт недоступен по этому протоколу."
+                remediation = "Проверьте DNS, доступность веб-сервера и настройки соединения."
+            finding = {
+                "title": title, "severity": severity, "description": description,
+                "url": target, "evidence": evidence, "impact": impact,
+                "remediation": remediation, "tool": "availability", "status": "confirmed",
+            }
+            findings.append(finding)
+            await emit_live(finding)
+    return ToolResult("availability", responded > 0, findings,
+                      error="" if responded else "Сайт не ответил ни по HTTP, ни по HTTPS")
 
 
 async def scan_httpx(url: str, timeout: int) -> ToolResult:
@@ -1374,9 +1467,6 @@ def _filter_waves(waves: list[list[tuple[str, str, str]]]) -> list[list[tuple[st
                 kept.append(step)
         if kept:
             out.append(kept)
-    if not out:
-        # never empty: keep headers
-        out = [[("HTTP-заголовки безопасности", "headers", "Проверяю обязательные security-заголовки ответа")]]
     return out
 
 def waves_for_mode(mode: str) -> list[list[tuple[str, str, str]]]:
@@ -1388,6 +1478,7 @@ def waves_for_mode(mode: str) -> list[list[tuple[str, str, str]]]:
     - ZAP only in deep
     """
     light = [
+        ("Проверка доступности", "availability", "Отправляю по одному GET-запросу по HTTP и HTTPS"),
         ("HTTP-заголовки безопасности", "headers", "Проверяю обязательные security-заголовки ответа"),
         ("Доступность и TLS-метаданные", "httpx", "Снимаю статус, title, технологии через httpx"),
         ("Открытые порты", "nmap", "Сканирую популярные TCP-порты (connect-scan)"),
@@ -1439,6 +1530,8 @@ def waves_for_mode(mode: str) -> list[list[tuple[str, str, str]]]:
 
 
 async def _run_tool_raw(tool_id: str, url: str, timeout: int) -> ToolResult:
+    if tool_id == "availability":
+        return await scan_availability(url, timeout)
     if tool_id == "headers":
         return await scan_http_headers(url, timeout)
     if tool_id == "httpx":

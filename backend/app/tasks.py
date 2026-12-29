@@ -8,7 +8,9 @@ from typing import Optional
 from .config import settings
 from .database import db
 from .notify import notify_done, notify_finding
-from .tools import LIVE_SINK, SCAN_OPTS, run_tool, steps_for_mode, tool_available, waves_for_mode
+from .tools import LIVE_SINK, SCAN_OPTS, run_tool, steps_for_mode, tool_available, tool_default, tool_setting_key, waves_for_mode
+
+NO_MODULES_MESSAGE = "Для выбранного режима не включено ни одного модуля. Включите хотя бы один модуль в настройках."
 
 
 class ScanManager:
@@ -72,20 +74,6 @@ class ScanManager:
 
         mode = scan["mode"]
         url = scan["target_url"]
-        waves = waves_for_mode(mode)
-        steps = [st for wave in waves for st in wave]
-        await db.set_steps(scan_id, [(name, tool) for name, tool, _ in steps])
-        eta = await db.get_eta(mode)
-        await db.update_scan(
-            scan_id,
-            status="running",
-            progress=0,
-            eta_seconds=eta,
-            current_step=steps[0][0] if steps else "",
-            current_tool=steps[0][1] if steps else "",
-            current_tool_ru=steps[0][2] if steps else "",
-        )
-        await db.add_log(scan_id, f"Старт сканирования {url} ({mode}), волн: {len(waves)}, шагов: {len(steps)}")
         # scan options (obfuscation etc.)
         raw_ua = await db.get_setting("obfuscation_ua", "1")
         raw_delay = await db.get_setting("obfuscation_delay_ms", "0")
@@ -97,7 +85,7 @@ class ScanManager:
         tools = {}
         from .tools import TOOL_SETTING_IDS
         for tid in TOOL_SETTING_IDS:
-            tools[tid] = (await db.get_setting(f"tool_enabled_{tid}", "1")) == "1"
+            tools[tid] = (await db.get_setting(f"tool_enabled_{tid}", tool_default(tid))) == "1"
         opts = {
             "enabled": raw_on == "1",
             "delay_ms": 0,
@@ -106,6 +94,48 @@ class ScanManager:
             "tools": tools,
             "no_cache": bool(scan.get("no_cache", 0)),
         }
+        token = SCAN_OPTS.set(opts)
+        try:
+            waves = waves_for_mode(mode)
+            SCAN_OPTS.set({})
+            all_waves = waves_for_mode(mode)
+        finally:
+            SCAN_OPTS.reset(token)
+        steps = [st for wave in waves for st in wave]
+        disabled = [
+            st for wave in all_waves for st in wave
+            if not tools.get(tool_setting_key(st[1]), True)
+        ]
+        if not steps:
+            message = NO_MODULES_MESSAGE
+            await db.set_steps(scan_id, [(name, tool) for name, tool, _ in disabled])
+            for _, tool, _ in disabled:
+                await db.update_step(scan_id, tool, "disabled")
+            await db.update_scan(
+                scan_id, status="error", error=message, finished_at=_iso(),
+                current_step=message, current_tool="", current_tool_ru="",
+            )
+            await db.add_log(scan_id, message, "warn")
+            return
+        await db.set_steps(scan_id, [(name, tool) for name, tool, _ in steps + disabled])
+        for name, tool, _ in disabled:
+            await db.update_step(scan_id, tool, "disabled")
+        if disabled:
+            await db.add_log(
+                scan_id,
+                "Пропущены модули, выключенные в настройках: " + ", ".join(st[0] for st in disabled),
+            )
+        eta = await db.get_eta(mode)
+        await db.update_scan(
+            scan_id,
+            status="running",
+            progress=0,
+            eta_seconds=eta,
+            current_step=steps[0][0] if steps else "",
+            current_tool=steps[0][1] if steps else "",
+            current_tool_ru=steps[0][2] if steps else "",
+        )
+        await db.add_log(scan_id, f"Старт сканирования {url} ({mode}), волн: {len(waves)}, шагов: {len(steps)}")
         if opts["no_cache"]:
             await db.add_log(scan_id, "Режим без кэша: все проверки выполняются заново")
         await db.add_log(scan_id, f"Мощность: {['', 'мягкая', 'обычная', 'жёсткая'][power]}")
@@ -144,6 +174,8 @@ class ScanManager:
         progress_lock = asyncio.Lock()
 
         async def _tool_available(tool_id: str) -> bool:
+            if tool_id == "availability":
+                return True
             real_tool = tool_id.replace("_deep", "").replace("_basic", "")
             if real_tool in ("paths", "headers", "cors"):
                 return tool_available("curl")
@@ -165,6 +197,10 @@ class ScanManager:
                 await db.update_scan(scan_id, progress=pct)
 
         async def _run_one(name: str, tool_id: str, explain: str, t_out: int):
+            if not tools.get(tool_setting_key(tool_id), True):
+                await db.update_step(scan_id, tool_id, "disabled")
+                await _bump()
+                return None
             await db.update_step(scan_id, tool_id, "running")
             await db.add_log(scan_id, f"▶ {name}: {explain}")
             if not await _tool_available(tool_id):

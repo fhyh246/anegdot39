@@ -17,7 +17,7 @@ const MODE_RU = { basic: "Базовый", advanced: "Расширенный", d
 const STATUS_RU = {
   queued: "В очереди", running: "Идёт", done: "Готово",
   error: "Ошибка", canceled: "Отменено", pending: "Ждёт",
-  skipped: "Пропуск",
+  skipped: "Пропуск", disabled: "Пропущено: выключено в настройках",
 };
 const SEV_RU = {
   Critical: "Критический", High: "Высокий", Medium: "Средний",

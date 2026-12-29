@@ -77,6 +77,7 @@ h3 { font-size: 1rem; margin: 0 0 8px; }
 .dot.running { background: var(--accent); box-shadow: 0 0 0 4px rgba(20,184,166,.2); }
 .dot.done { background: var(--ok); }
 .dot.error, .dot.skipped { background: var(--warn); }
+.dot.disabled { background: #64748b; }
 .log { background: #07090c; border: 1px solid var(--border); border-radius: 12px; padding: 10px; max-height: 220px; overflow:auto; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .72rem; color: #cbd5e1; white-space: pre-wrap; }
 .finding { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 12px; margin: 8px 0; }
 .finding h4 { margin: 6px 0; font-size: .95rem; }

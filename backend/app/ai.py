@@ -26,6 +26,8 @@ TOTAL_TIMEOUT = 150
 SEV = ["Critical", "High", "Medium", "Low", "Informational"]
 SEV_RU = dict(zip(SEV, ["критический", "высокий", "средний", "низкий", "информационный"]))
 SCAN_RU = {
+    "disabled": "пропущено: выключено в настройках",
+    "skipped": "пропущено",
     "done": "завершено", "error": "ошибка", "canceled": "отменено",
     "queued": "в очереди", "running": "выполняется",
 }
@@ -231,7 +233,13 @@ async def build_context(body: ChatIn):
             f"Всего находок: {len(findings)}. "
             + ", ".join(f"{SEV_RU[s]}: {counts[s]}" for s in SEV if counts[s])
         ]
-        incomplete = [s for s in steps if s["status"] != "done"]
+        disabled_names = [s["name"] for s in steps if s["status"] == "disabled"]
+        if disabled_names:
+            lines.append(
+                "Проверки, намеренно выключенные пользователем (это не ошибка; "
+                "по ним нельзя судить о безопасности сайта): " + cut(", ".join(disabled_names), 300)
+            )
+        incomplete = [s for s in steps if s["status"] not in ("done", "disabled")]
         if incomplete:
             lines.append(
                 "Незавершённые проверки: "

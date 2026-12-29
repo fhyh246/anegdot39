@@ -192,6 +192,12 @@ async def build_html_report(scan_id: int) -> Path:
         </article>
         """)
 
+    disabled_steps = [st["name"] for st in await db.get_steps(scan_id) if st["status"] == "disabled"]
+    disabled_html = (
+        '<p class="meta">Пропущено, выключено в настройках: '
+        + html.escape(", ".join(disabled_steps)) + "</p>"
+        if disabled_steps else ""
+    )
     from .scan_diff import diff_with_previous
     diff_html = _html_diff(await diff_with_previous(scan_id))
     by = summary.get("by_severity") or {}
@@ -224,6 +230,7 @@ dd{{margin:2px 0 0;}}
 <p class="meta">{html.escape(scan['target_url'])} · {MODE_RU.get(scan['mode'], scan['mode'])} · {scan['status']}<br/>
 Critical {by.get('Critical',0)} · High {by.get('High',0)} · Medium {by.get('Medium',0)} · Low {by.get('Low',0)} · Info {by.get('Informational',0)}
 · {summary.get('duration_seconds','—')} с · находок {summary.get('findings', len(findings))}</p>
+{disabled_html}
 {_html_score(scan, findings)}
 {diff_html}
 <div class="stats">
@@ -360,6 +367,12 @@ async def build_pdf_report(scan_id: int) -> Path:
     ]))
     story.append(chips)
     story.append(Spacer(1, 12))
+    disabled_steps = [st["name"] for st in await db.get_steps(scan_id) if st["status"] == "disabled"]
+    if disabled_steps:
+        story.append(Paragraph(
+            "Пропущено, выключено в настройках: " + html.escape(", ".join(disabled_steps)), meta
+        ))
+        story.append(Spacer(1, 8))
     from .scan_diff import diff_with_previous
     story.extend(_pdf_diff(await diff_with_previous(scan_id), h2, body, small))
     story.append(Paragraph("Находки", h2))

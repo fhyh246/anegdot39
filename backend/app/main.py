@@ -228,7 +228,7 @@ async def del_allowlist(item_id: int, user: str = Depends(require_auth)):
 
 @app.get("/api/settings")
 async def get_settings(user: str = Depends(require_auth)):
-    from .tools import TOOL_SETTING_IDS, TOOL_SETTING_LABELS
+    from .tools import TOOL_SETTING_IDS, TOOL_SETTING_LABELS, tool_default
     keys = [
         "obfuscation_enabled",
         "obfuscation_ua",
@@ -241,7 +241,7 @@ async def get_settings(user: str = Depends(require_auth)):
         t: {
             "id": t,
             "label": TOOL_SETTING_LABELS.get(t, t),
-            "enabled": raw.get(f"tool_enabled_{t}", "1") == "1",
+            "enabled": raw.get(f"tool_enabled_{t}", tool_default(t)) == "1",
         }
         for t in TOOL_SETTING_IDS
     }
@@ -364,6 +364,19 @@ async def create_scan(body: ScanIn, user: str = Depends(require_auth)):
     ok, err, normalized = validate_scan_target(body.url, allow)
     if not ok:
         raise HTTPException(400, err)
+    from .tools import SCAN_OPTS, TOOL_SETTING_IDS, tool_default, waves_for_mode
+    from .tasks import NO_MODULES_MESSAGE
+    enabled = {
+        t: (await db.get_setting(f"tool_enabled_{t}", tool_default(t))) == "1"
+        for t in TOOL_SETTING_IDS
+    }
+    token = SCAN_OPTS.set({"tools": enabled})
+    try:
+        has_steps = bool(waves_for_mode(body.mode))
+    finally:
+        SCAN_OPTS.reset(token)
+    if not has_steps:
+        raise HTTPException(400, NO_MODULES_MESSAGE)
     # concurrency soft check
     if scan_manager.active_count >= settings.max_concurrent_scans and scan_manager._queue.qsize() >= 5:
         raise HTTPException(429, "Очередь переполнена, подождите")
