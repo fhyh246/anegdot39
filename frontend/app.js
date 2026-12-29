@@ -153,30 +153,36 @@ function bindScanOpen(node) {
   node.addEventListener("click", () => openScan(Number(node.dataset.id)));
 }
 
-function renderNew(force) {
+async function renderNew(force) {
   const el = $("#view-new");
-  const liveId = (state.currentScan && ["queued", "running"].includes(state.currentScan.status))
-    ? state.currentScan.id
-    : state.liveScanId;
-  if (liveId && !force) {
-    // keep existing live DOM if same scan already mounted
-    if ($("#live-bar") && state.es && state.liveScanId === liveId) {
-      return;
-    }
-    renderLive(el, liveId);
-    return;
-  }
-  // try restore from server active list
-  if (!force && !liveId) {
-    api("/api/dashboard").then((d) => {
+  if (force) {
+    // fall through to form
+  } else {
+    let liveId = (state.currentScan && ["queued", "running"].includes(state.currentScan.status))
+      ? state.currentScan.id
+      : state.liveScanId;
+    // always ask server for active scans — phone may not have localStorage for scans started elsewhere
+    try {
+      const d = await api("/api/dashboard");
       const a = (d.active || []).find((x) => ["queued", "running"].includes(x.status));
       if (a) {
         state.currentScan = a;
         state.liveScanId = a.id;
         localStorage.setItem("bbs_live_scan", String(a.id));
-        renderLive(el, a.id);
+        liveId = a.id;
       }
-    }).catch(() => {});
+      const avg = d.avg_duration || {};
+      state._etaHint = (avg.basic || avg.advanced || avg.deep)
+        ? `Оценка: базовый ≈ ${fmtSec(avg.basic || 120)}, расширенный ≈ ${fmtSec(avg.advanced || 400)}, глубокий ≈ ${fmtSec(avg.deep || 1800)}`
+        : null;
+    } catch {}
+    if (liveId) {
+      if ($("#live-bar") && state.es && String(state.liveScanId) === String(liveId) && el.contains($("#live-bar"))) {
+        return;
+      }
+      renderLive(el, liveId);
+      return;
+    }
   }
   el.innerHTML = `
     <h2>Новое сканирование</h2>
@@ -188,7 +194,7 @@ function renderNew(force) {
       ${modeCard("advanced", "Расширенный", "Базовый + crawl, Nuclei, TLS. Глубже, дольше.")}
       ${modeCard("deep", "Глубокий", "Максимум: Nikto, расширенные шаблоны и порты. Есть лимиты времени и нагрузки.")}
     </div>
-    <p class="muted" id="eta-hint">Оценка времени появится после первых сканов.</p>
+    <p class="muted" id="eta-hint">${state._etaHint || "Оценка времени появится после первых сканов."}</p>
     <button class="btn primary" id="btn-start">Запустить</button>
     <p id="scan-error" class="error" hidden></p>
     <p class="muted" style="margin-top:12px">Сканируются только домены из белого списка (Настройки).</p>
@@ -201,12 +207,6 @@ function renderNew(force) {
     });
   });
   $("#btn-start").addEventListener("click", startScan);
-  api("/api/dashboard").then((d) => {
-    const avg = d.avg_duration || {};
-    if (avg.basic || avg.advanced || avg.deep) {
-      $("#eta-hint").textContent = `Оценка: базовый ≈ ${fmtSec(avg.basic || 120)}, расширенный ≈ ${fmtSec(avg.advanced || 400)}, глубокий ≈ ${fmtSec(avg.deep || 1800)}`;
-    }
-  }).catch(() => {});
 }
 
 function modeCard(id, title, desc) {
