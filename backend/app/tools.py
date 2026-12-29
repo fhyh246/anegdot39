@@ -1019,7 +1019,19 @@ _ZAP_RISK = {"0": "Informational", "1": "Low", "2": "Medium", "3": "High"}
 _ZAP_CONF = {"0": "potential", "1": "potential", "2": "confirmed", "3": "confirmed"}
 
 
+_ZAP_LOCK: Optional[asyncio.Lock] = None
+
+
 async def scan_zap(url: str, timeout: int, mode: str = "baseline") -> ToolResult:
+    """ZAP shares one home dir and is heavy (JVM): run one at a time across scans."""
+    global _ZAP_LOCK
+    if _ZAP_LOCK is None:
+        _ZAP_LOCK = asyncio.Lock()
+    async with _ZAP_LOCK:
+        return await _scan_zap_impl(url, timeout, mode)
+
+
+async def _scan_zap_impl(url: str, timeout: int, mode: str = "baseline") -> ToolResult:
     """OWASP ZAP quick scan (spider + passive + limited active). Real tool, fixed argv."""
     if not tool_available("zap"):
         return ToolResult("zap", False, [], "", "OWASP ZAP not installed")

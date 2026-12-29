@@ -24,7 +24,7 @@ class Settings(BaseSettings):
     password_file: Path = DATA / "admin_password.txt"
     secret_file: Path = DATA / "secret_key.txt"
     session_hours: int = 168
-    max_concurrent_scans: int = 1
+    max_concurrent_scans: int = 3
     rate_limit_per_minute: int = 60
     # Soft time budgets (seconds) per mode
     budget_basic: int = 8 * 60
