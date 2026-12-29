@@ -544,8 +544,8 @@ async def scan_nuclei(url: str, timeout: int, intensity: str = "basic") -> ToolR
     argv = [
         TOOL_PATHS["nuclei"], "-u", url, "-jsonl", "-silent", "-nc",
         "-severity", sev,
-        "-rate-limit", "80" if intensity == "deep" else "50",
-        "-c", "25" if intensity == "deep" else "15",
+        "-rate-limit", "120" if intensity == "deep" else "80",
+        "-c", "30" if intensity == "deep" else "20",
         "-timeout", "10",
         "-retries", "1",
     ]
@@ -992,34 +992,55 @@ async def scan_dalfox(url: str, timeout: int) -> ToolResult:
 
 
 def steps_for_mode(mode: str) -> list[tuple[str, str, str]]:
-    """Return list of (step_name_ru, tool_id, tool_ru_explain)."""
-    basic = [
+    """Flat list for DB/UI; use waves_for_mode for execution order."""
+    return [step for wave in waves_for_mode(mode) for step in wave]
+
+
+def waves_for_mode(mode: str) -> list[list[tuple[str, str, str]]]:
+    """Waves run sequentially; tools inside a wave run in parallel.
+
+    Optimizations:
+    - light checks share one wave
+    - one Nuclei pass per mode (no double run)
+    - ZAP only in deep
+    """
+    light = [
         ("HTTP-заголовки безопасности", "headers", "Проверяю обязательные security-заголовки ответа"),
         ("Доступность и TLS-метаданные", "httpx", "Снимаю статус, title, технологии через httpx"),
         ("Открытые порты", "nmap", "Сканирую популярные TCP-порты (connect-scan)"),
         ("Чувствительные пути", "paths", "Проверяю .git, .env, бэкапы и служебные URL"),
         ("CORS", "cors", "Проверяю заголовки Cross-Origin"),
         ("Fingerprint стека", "whatweb", "Определяю CMS/фреймворки WhatWeb"),
-        ("Известные уязвимости", "nuclei_basic", "Гоняю Nuclei по CVE/XSS/SQLi (critical+high)"),
-    ]
-    advanced = basic + [
-        ("Обход сайта", "katana", "Собираю карту URL (crawl)"),
-        ("Перебор каталогов", "ffuf", "Ищу скрытые пути словарём ffuf"),
-        ("OWASP ZAP baseline", "zap", "Пассивный + быстрый активный скан ZAP"),
-        ("Известные уязвимости+", "nuclei", "Nuclei medium+ (без intrusive)"),
-        ("TLS/SSL", "testssl", "Проверяю протоколы и шифры TLS"),
-    ]
-    deep = advanced + [
-        ("Веб-сервер (Nikto)", "nikto", "Ищу типичные ошибки конфигурации Nikto"),
-        ("Nuclei полный", "nuclei_deep", "Полный набор шаблонов Nuclei"),
-        ("XSS (dalfox)", "dalfox", "Ищу отражённый XSS"),
-        ("Порты подробно", "nmap_deep", "Расширенное сканирование портов"),
     ]
     if mode == "basic":
-        return basic
+        return [
+            light,
+            [("Известные уязвимости", "nuclei_basic", "Гоняю Nuclei по CVE/XSS/SQLi (critical+high)")],
+        ]
     if mode == "advanced":
-        return advanced
-    return deep
+        return [
+            light,
+            [("Известные уязвимости", "nuclei", "Nuclei critical→medium (один прогон, без intrusive)")],
+            [
+                ("Обход сайта", "katana", "Собираю карту URL (crawl)"),
+                ("Перебор каталогов", "ffuf", "Ищу скрытые пути словарём ffuf"),
+                ("TLS/SSL", "testssl", "Проверяю протоколы и шифры TLS"),
+            ],
+        ]
+    # deep
+    return [
+        light,
+        [("Nuclei полный", "nuclei_deep", "Полный набор шаблонов Nuclei (один прогон)")],
+        [
+            ("Обход сайта", "katana", "Собираю карту URL (crawl)"),
+            ("Перебор каталогов", "ffuf", "Ищу скрытые пути словарём ffuf"),
+            ("TLS/SSL", "testssl", "Проверяю протоколы и шифры TLS"),
+            ("Веб-сервер (Nikto)", "nikto", "Ищу типичные ошибки конфигурации Nikto"),
+        ],
+        [("OWASP ZAP baseline", "zap", "Пассивный + быстрый активный скан ZAP")],
+        [("XSS (dalfox)", "dalfox", "Ищу отражённый XSS")],
+        [("Порты подробно", "nmap_deep", "Расширенное сканирование портов")],
+    ]
 
 
 async def run_tool(tool_id: str, url: str, timeout: int) -> ToolResult:
