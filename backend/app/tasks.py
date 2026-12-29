@@ -119,6 +119,7 @@ class ScanManager:
         started = time.time()
         total = max(1, len(steps))
         done_steps = 0
+        progress_lock = asyncio.Lock()
 
         async def _tool_available(tool_id: str) -> bool:
             real_tool = tool_id.replace("_deep", "").replace("_basic", "")
@@ -134,12 +135,20 @@ class ScanManager:
                 return tool_available("testssl")
             return tool_available(real_tool)
 
+        async def _bump():
+            nonlocal done_steps
+            async with progress_lock:
+                done_steps += 1
+                pct = min(99, int(done_steps / total * 100))
+                await db.update_scan(scan_id, progress=pct)
+
         async def _run_one(name: str, tool_id: str, explain: str, t_out: int):
             await db.update_step(scan_id, tool_id, "running")
             await db.add_log(scan_id, f"▶ {name}: {explain}")
             if not await _tool_available(tool_id):
                 await db.add_log(scan_id, f"Инструмент {tool_id} недоступен — шаг пропущен", "warn")
                 await db.update_step(scan_id, tool_id, "skipped")
+                await _bump()
                 return None
 
             async def _sink(f: dict, _sid=scan_id):
@@ -159,7 +168,6 @@ class ScanManager:
                 LIVE_SINK.reset(_tok)
                 SCAN_OPTS.reset(_ot)
 
-            # track for cancel — last started wins for kill target; also keep set
             self._step_tasks[scan_id] = step_task
             step_started = time.time()
             try:
@@ -179,7 +187,7 @@ class ScanManager:
                         scan_id,
                         f"… {tool_id} работает, прошло {el}с (лимит шага {t_out}с)",
                     )
-                return step_task.result()
+                result = step_task.result()
             except asyncio.CancelledError:
                 if not step_task.done():
                     step_task.cancel()
@@ -191,7 +199,27 @@ class ScanManager:
             except Exception as e:
                 await db.add_log(scan_id, f"Ошибка {tool_id}: {e}", "error")
                 await db.update_step(scan_id, tool_id, "error")
+                await _bump()
                 return None
+
+            if result.error:
+                await db.add_log(scan_id, f"{tool_id}: {result.error}", "warn")
+            for finding in result.findings:
+                if await db.add_finding(scan_id, finding) and finding.get("severity") in ("Critical", "High"):
+                    await db.add_log(
+                        scan_id,
+                        f"⚠ {finding.get('severity')}: {finding.get('title')} — {finding.get('url', '')}",
+                        "warn",
+                    )
+            await db.add_log(
+                scan_id,
+                f"✓ {name}: находок {len(result.findings)}"
+                + ("" if result.ok else " (с предупреждениями)")
+                + (f" (из кэша, {result.cached_min} мин назад)" if result.cached_min is not None else ""),
+            )
+            await db.update_step(scan_id, tool_id, "done" if result.ok else "error")
+            await _bump()
+            return result
 
         for w_idx, wave in enumerate(waves):
             if scan_id in self._cancel:
@@ -250,50 +278,26 @@ class ScanManager:
                 return
 
             for (name, tool_id, _explain), result in zip(wave, results):
-                done_steps += 1
+                if isinstance(result, asyncio.CancelledError) or scan_id in self._cancel:
+                    await db.update_scan(
+                        scan_id,
+                        status="canceled",
+                        finished_at=_iso(),
+                        current_step="Отменено",
+                        current_tool="",
+                        current_tool_ru="",
+                        progress=int(done_steps / total * 100),
+                    )
+                    await db.add_log(
+                        scan_id,
+                        f"Сканирование отменено пользователем (остановлен {tool_id})",
+                        "warn",
+                    )
+                    return
                 if isinstance(result, BaseException):
-                    if isinstance(result, asyncio.CancelledError) or scan_id in self._cancel:
-                        await db.update_scan(
-                            scan_id,
-                            status="canceled",
-                            finished_at=_iso(),
-                            current_step="Отменено",
-                            current_tool="",
-                            current_tool_ru="",
-                            progress=int(done_steps / total * 100),
-                        )
-                        await db.add_log(
-                            scan_id,
-                            f"Сканирование отменено пользователем (остановлен {tool_id})",
-                            "warn",
-                        )
-                        return
                     await db.add_log(scan_id, f"Ошибка {tool_id}: {result}", "error")
                     await db.update_step(scan_id, tool_id, "error")
-                    continue
-                if result is None:
-                    continue
-                if result.error:
-                    await db.add_log(scan_id, f"{tool_id}: {result.error}", "warn")
-                for finding in result.findings:
-                    if await db.add_finding(scan_id, finding) and finding.get("severity") in (
-                        "Critical",
-                        "High",
-                    ):
-                        await db.add_log(
-                            scan_id,
-                            f"⚠ {finding.get('severity')}: {finding.get('title')} — {finding.get('url', '')}",
-                            "warn",
-                        )
-                await db.add_log(
-                    scan_id,
-                    f"✓ {name}: находок {len(result.findings)}"
-                    + ("" if result.ok else " (с предупреждениями)")
-                    + (f" (из кэша, {result.cached_min} мин назад)" if result.cached_min is not None else ""),
-                )
-                await db.update_step(scan_id, tool_id, "done" if result.ok else "error")
-
-            await db.update_scan(scan_id, progress=int(done_steps / total * 100))
+            # progress already bumped per tool in _run_one
 
         duration = time.time() - started
         findings = await db.get_findings(scan_id)
