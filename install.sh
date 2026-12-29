@@ -17,6 +17,12 @@ echo "nikto: $(command -v nikto || echo MISSING)"
 echo "whatweb: $(command -v whatweb || echo MISSING)"
 echo "testssl: $(command -v testssl.sh || echo MISSING)"
 echo "cloudflared: $(command -v cloudflared || echo MISSING)"
+echo "subfinder: $(command -v subfinder || echo MISSING)"
+echo "wafw00f: $( .venv/bin/wafw00f --version 2>/dev/null | head -1 || echo MISSING)"
+echo "sslyze: $( .venv/bin/sslyze --version 2>/dev/null | head -1 || echo MISSING)"
+echo "sqlmap: $(test -f /workspace/tools/sqlmap/sqlmap.py && echo OK || echo MISSING)"
+echo "commix: $(test -f /workspace/tools/commix/commix.py && echo OK || echo MISSING)"
+echo "gitleaks: $(command -v gitleaks || test -x /workspace/tools/bin/gitleaks && echo /workspace/tools/bin/gitleaks || echo MISSING)"
 if command -v nuclei >/dev/null; then
   echo "==> Nuclei templates update"
   nuclei -update-templates -silent || true

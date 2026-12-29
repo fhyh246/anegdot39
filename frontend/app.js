@@ -437,6 +437,13 @@ const TOOL_META = {
   zap: { icon: "⚡", name: "ZAP" },
   nikto: { icon: "🛠", name: "nikto" },
   dalfox: { icon: "💥", name: "dalfox" },
+  nmap_deep: { icon: "🔌", name: "nmap" },
+  wafw00f: { icon: "🧱", name: "wafw00f" },
+  sslyze: { icon: "🔏", name: "sslyze" },
+  subfinder: { icon: "🧭", name: "subfinder" },
+  gitleaks: { icon: "🔑", name: "gitleaks" },
+  sqlmap: { icon: "💉", name: "sqlmap" },
+  commix: { icon: "🖥", name: "commix" },
   system: { icon: "⚙", name: "система" },
 };
 

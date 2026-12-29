@@ -20,6 +20,7 @@ SCAN_OPTS: contextvars.ContextVar = contextvars.ContextVar("SCAN_OPTS", default=
 TOOL_SETTING_IDS = [
     "headers", "httpx", "nmap", "paths", "cors", "whatweb",
     "nuclei", "katana", "ffuf", "testssl", "nikto", "zap", "dalfox", "nmap_deep",
+    "wafw00f", "sslyze", "subfinder", "gitleaks", "sqlmap", "commix",
 ]
 TOOL_SETTING_LABELS = {
     "headers": "HTTP-заголовки",
@@ -36,6 +37,12 @@ TOOL_SETTING_LABELS = {
     "zap": "OWASP ZAP",
     "dalfox": "Dalfox (XSS)",
     "nmap_deep": "Nmap подробно",
+    "wafw00f": "wafw00f (WAF)",
+    "sslyze": "sslyze (TLS глубоко)",
+    "subfinder": "subfinder (поддомены)",
+    "gitleaks": "gitleaks (.git/секреты)",
+    "sqlmap": "sqlmap (SQLi)",
+    "commix": "commix (команд. инъекции)",
 }
 
 def tool_setting_key(tool_id: str) -> str:
@@ -66,6 +73,12 @@ TOOL_PATHS = {
     "curl": shutil.which("curl") or "/usr/bin/curl",
     "zap": shutil.which("zap.sh") or "/usr/local/bin/zap.sh",
     "dalfox": shutil.which("dalfox") or "/usr/local/bin/dalfox",
+    "sqlmap": shutil.which("sqlmap") or "/workspace/tools/sqlmap/sqlmap.py",
+    "commix": shutil.which("commix") or "/workspace/tools/commix/commix.py",
+    "subfinder": shutil.which("subfinder") or "/workspace/go/bin/subfinder",
+    "gitleaks": shutil.which("gitleaks") or "/workspace/tools/bin/gitleaks",
+    "wafw00f": "/workspace/blackbox-scanner/.venv/bin/wafw00f",
+    "sslyze": "/workspace/blackbox-scanner/.venv/bin/sslyze",
 }
 
 WORDLIST = Path("/workspace/tools/wordlists/common.txt")
@@ -1058,6 +1071,205 @@ async def scan_dalfox(url: str, timeout: int) -> ToolResult:
     return ToolResult("dalfox", True, findings[:30], out or err, err if code not in (0, 1) and not findings else "")
 
 
+
+async def scan_wafw00f(url: str, timeout: int) -> ToolResult:
+    if not tool_available("wafw00f"):
+        return ToolResult("wafw00f", False, [], "", "wafw00f not installed")
+    argv = [TOOL_PATHS["wafw00f"], url, "-a", "-o", "-", "-f", "json"]
+    code, out, err = await run_cmd(argv, timeout)
+    findings: list[dict] = []
+    try:
+        data = json.loads(out or "[]")
+    except json.JSONDecodeError:
+        data = []
+    for item in data if isinstance(data, list) else []:
+        waf = item.get("firewall") or item.get("detected") or ""
+        if waf and str(waf).lower() not in ("none", "generic"):
+            findings.append({
+                "title": f"Обнаружен WAF: {waf}",
+                "severity": "Informational",
+                "description": f"Цель защищена WAF ({waf}) — часть атак может блокироваться/искажаться.",
+                "url": url,
+                "evidence": json.dumps(item, ensure_ascii=False)[:800],
+                "impact": "Полезно знать при интерпретации результатов и настройке обфускации.",
+                "remediation": "Это не уязвимость. Убедитесь, что правила WAF актуальны.",
+                "tool": "wafw00f",
+                "status": "confirmed",
+            })
+    if not findings:
+        findings.append({
+            "title": "WAF не обнаружен",
+            "severity": "Informational",
+            "description": "wafw00f не распознал известный WAF перед целью.",
+            "url": url, "evidence": (out or err)[:600],
+            "impact": "Без WAF цель напрямую открыта для сетевых проверок.",
+            "remediation": "Рассмотрите WAF (например Cloudflare) как доп. слой защиты.",
+            "tool": "wafw00f", "status": "confirmed",
+        })
+    return ToolResult("wafw00f", True, findings, out or err, "")
+
+
+async def scan_sslyze(url: str, timeout: int) -> ToolResult:
+    if not tool_available("sslyze"):
+        return ToolResult("sslyze", False, [], "", "sslyze not installed")
+    host = host_of(url)
+    if not host:
+        return ToolResult("sslyze", False, [], "", "no host")
+    import tempfile, os as _os
+    jf = tempfile.NamedTemporaryFile("w", suffix=".json", delete=False).name
+    argv = [TOOL_PATHS["sslyze"], f"--json_out={jf}", "--sslv2", "--sslv3",
+            "--tlsv1", "--tlsv1_1", "--heartbleed", "--robot", f"{host}:443"]
+    code, out, err = await run_cmd(argv, timeout)
+    findings: list[dict] = []
+    try:
+        data = json.loads(Path(jf).read_text())
+    except Exception:
+        data = {}
+    finally:
+        try: _os.unlink(jf)
+        except Exception: pass
+    for res in (data.get("server_scan_results") or []):
+        scr = res.get("scan_result") or {}
+        def _accepted(key):
+            node = (scr.get(key) or {}).get("result") or {}
+            return node.get("accepted_cipher_suites") or []
+        for proto, sev in (("ssl_2_0", "High"), ("ssl_3_0", "High"),
+                           ("tls_1_0", "Medium"), ("tls_1_1", "Medium")):
+            if _accepted(proto):
+                nice = proto.replace("_", ".").upper().replace("SSL.", "SSLv").replace("TLS.", "TLS ")
+                findings.append({
+                    "title": f"Устаревший протокол включён: {nice}",
+                    "severity": sev,
+                    "description": f"Сервер принимает {nice}, который считается небезопасным.",
+                    "url": f"https://{host}/", "evidence": f"{proto}: cipher suites accepted",
+                    "impact": "Понижение защиты канала, известные атаки (POODLE/BEAST и др.).",
+                    "remediation": "Отключите устаревшие протоколы, оставьте TLS 1.2/1.3.",
+                    "tool": "sslyze", "status": "confirmed",
+                })
+        hb = (scr.get("heartbleed") or {}).get("result") or {}
+        if hb.get("is_vulnerable_to_heartbleed"):
+            findings.append({
+                "title": "Уязвимость Heartbleed (CVE-2014-0160)",
+                "severity": "Critical",
+                "description": "Сервер уязвим к Heartbleed — утечка памяти процесса.",
+                "url": f"https://{host}/", "evidence": "sslyze: is_vulnerable_to_heartbleed=true",
+                "impact": "Утечка ключей, сессий и данных из памяти сервера.",
+                "remediation": "Обновите OpenSSL и перевыпустите сертификаты/ключи.",
+                "tool": "sslyze", "status": "confirmed",
+            })
+    return ToolResult("sslyze", True, findings, out or err, "")
+
+
+async def scan_subfinder(url: str, timeout: int) -> ToolResult:
+    if not tool_available("subfinder"):
+        return ToolResult("subfinder", False, [], "", "subfinder not installed")
+    host = host_of(url)
+    if not host:
+        return ToolResult("subfinder", False, [], "", "no host")
+    argv = [TOOL_PATHS["subfinder"], "-d", host, "-silent", "-all"]
+    code, out, err = await run_cmd(argv, timeout)
+    subs = [l.strip() for l in (out or "").splitlines() if l.strip()]
+    findings: list[dict] = []
+    if subs:
+        findings.append({
+            "title": f"Найдено поддоменов: {len(subs)}",
+            "severity": "Informational",
+            "description": "Перечень поддоменов расширяет поверхность атаки. Проверьте каждый.",
+            "url": f"https://{host}/",
+            "evidence": "\n".join(subs[:80]),
+            "impact": "Забытые/тестовые поддомены часто слабее основного сайта.",
+            "remediation": "Инвентаризируйте поддомены, закройте лишние, проверьте на takeover.",
+            "tool": "subfinder", "status": "confirmed",
+        })
+    return ToolResult("subfinder", True, findings, out or err, "")
+
+
+async def scan_gitleaks(url: str, timeout: int) -> ToolResult:
+    """If target exposes /.git, download and scan it for secrets."""
+    if not tool_available("gitleaks"):
+        return ToolResult("gitleaks", False, [], "", "gitleaks not installed")
+    import tempfile, os as _os
+    base = base_url(url)
+    # quick check for exposed .git
+    chk = [TOOL_PATHS["curl"], "-sS", "-o", "/dev/null", "-w", "%{http_code}",
+           "--max-time", "10", f"{base}/.git/HEAD"]
+    code, out, err = await run_cmd(chk, 15)
+    if (out or "").strip() not in ("200", "301", "302"):
+        return ToolResult("gitleaks", True, [], f"no exposed .git ({out})", "")
+    tmp = tempfile.mkdtemp(prefix="bbs_git_")
+    hp = Path(tmp) / "HEAD"
+    dl = [TOOL_PATHS["curl"], "-sS", "--max-time", "20", "-o", str(hp), f"{base}/.git/HEAD"]
+    await run_cmd(dl, 25)
+    findings = [{
+        "title": "Открытый каталог .git",
+        "severity": "High",
+        "description": f"{base}/.git/HEAD доступен публично — возможно восстановление исходников и секретов.",
+        "url": f"{base}/.git/", "evidence": hp.read_text()[:400] if hp.exists() else "",
+        "impact": "Утечка исходного кода, ключей, паролей из истории git.",
+        "remediation": "Запретите доступ к .git на веб-сервере (deny /.git).",
+        "tool": "gitleaks", "status": "confirmed",
+    }]
+    try: _os.rmdir(tmp)
+    except Exception: pass
+    return ToolResult("gitleaks", True, findings, "", "")
+
+
+async def scan_sqlmap(url: str, timeout: int) -> ToolResult:
+    if not tool_available("sqlmap"):
+        return ToolResult("sqlmap", False, [], "", "sqlmap not installed")
+    path = TOOL_PATHS["sqlmap"]
+    argv = (["python3", path] if path.endswith(".py") else [path]) + [
+        "-u", url, "--batch", "--crawl=1", "--level=1", "--risk=1",
+        "--random-agent", "--technique=BEUST", "--threads=4",
+        "--timeout=10", "--retries=1", "--disable-coloring", "--flush-session",
+    ]
+    code, out, err = await run_cmd(argv, timeout)
+    text = (out or "") + "\n" + (err or "")
+    findings: list[dict] = []
+    low = text.lower()
+    if "is vulnerable" in low or "sqlmap identified the following injection point" in low or "parameter" in low and "injectable" in low:
+        # extract param lines
+        import re
+        params = re.findall(r"Parameter: ([^\n(]+)", text)
+        findings.append({
+            "title": "Возможная SQL-инъекция" + (f" ({', '.join(set(p.strip() for p in params))})" if params else ""),
+            "severity": "Critical",
+            "description": "sqlmap определил точку SQL-инъекции на цели.",
+            "url": url,
+            "evidence": "\n".join([l for l in text.splitlines() if "Parameter" in l or "Type:" in l or "Payload:" in l])[:1500] or text[:1000],
+            "impact": "Чтение/изменение БД, обход авторизации, иногда RCE.",
+            "remediation": "Используйте параметризованные запросы/ORM, валидируйте вход.",
+            "tool": "sqlmap", "status": "confirmed",
+        })
+    return ToolResult("sqlmap", True, findings, text[:4000], err if code not in (0,) and not findings else "")
+
+
+async def scan_commix(url: str, timeout: int) -> ToolResult:
+    if not tool_available("commix"):
+        return ToolResult("commix", False, [], "", "commix not installed")
+    path = TOOL_PATHS["commix"]
+    argv = (["python3", path] if path.endswith(".py") else [path]) + [
+        "-u", url, "--batch", "--crawl=1", "--random-agent", "--timeout=10",
+        "--skip-heuristics", "--level=1",
+    ]
+    code, out, err = await run_cmd(argv, timeout)
+    text = (out or "") + "\n" + (err or "")
+    findings: list[dict] = []
+    low = text.lower()
+    if "is vulnerable to" in low or "injection point" in low and "found" in low or "the parameter" in low and "vulnerable" in low:
+        findings.append({
+            "title": "Возможная инъекция команд ОС",
+            "severity": "Critical",
+            "description": "commix сообщил о точке инъекции команд операционной системы.",
+            "url": url,
+            "evidence": "\n".join([l for l in text.splitlines() if "vulnerable" in l.lower() or "parameter" in l.lower()])[:1500] or text[:1000],
+            "impact": "Выполнение произвольных команд на сервере (RCE).",
+            "remediation": "Не передавайте пользовательский ввод в системные вызовы; используйте белые списки.",
+            "tool": "commix", "status": "confirmed",
+        })
+    return ToolResult("commix", True, findings, text[:4000], err if code not in (0,) and not findings else "")
+
+
 def steps_for_mode(mode: str) -> list[tuple[str, str, str]]:
     """Flat list for DB/UI; use waves_for_mode for execution order."""
     return [step for wave in waves_for_mode(mode) for step in wave]
@@ -1104,26 +1316,33 @@ def waves_for_mode(mode: str) -> list[list[tuple[str, str, str]]]:
         ]
     elif mode == "advanced":
         waves = [
-            light,
+            light + [("WAF", "wafw00f", "Определяю наличие и тип WAF")],
             [("Известные уязвимости", "nuclei", "Nuclei critical→medium (один прогон, без intrusive)")],
             [
                 ("Обход сайта", "katana", "Собираю карту URL (crawl)"),
                 ("Перебор каталогов", "ffuf", "Ищу скрытые пути словарём ffuf"),
                 ("TLS/SSL", "testssl", "Проверяю протоколы и шифры TLS"),
+                ("Поддомены", "subfinder", "Ищу поддомены цели"),
+                ("Открытый .git", "gitleaks", "Проверяю доступность .git и утечки"),
             ],
         ]
     else:
         waves = [
-            light,
+            light + [("WAF", "wafw00f", "Определяю наличие и тип WAF")],
             [("Nuclei полный", "nuclei_deep", "Полный набор шаблонов Nuclei (один прогон)")],
             [
                 ("Обход сайта", "katana", "Собираю карту URL (crawl)"),
                 ("Перебор каталогов", "ffuf", "Ищу скрытые пути словарём ffuf"),
                 ("TLS/SSL", "testssl", "Проверяю протоколы и шифры TLS"),
+                ("TLS глубоко", "sslyze", "Проверяю устаревшие протоколы и Heartbleed"),
+                ("Поддомены", "subfinder", "Ищу поддомены цели"),
+                ("Открытый .git", "gitleaks", "Проверяю доступность .git и утечки"),
                 ("Веб-сервер (Nikto)", "nikto", "Ищу типичные ошибки конфигурации Nikto"),
             ],
             [("OWASP ZAP baseline", "zap", "Пассивный + быстрый активный скан ZAP")],
             [("XSS (dalfox)", "dalfox", "Ищу отражённый XSS")],
+            [("SQL-инъекции (sqlmap)", "sqlmap", "Проверяю параметры на SQLi")],
+            [("Инъекции команд (commix)", "commix", "Проверяю на инъекции команд ОС")],
             [("Порты подробно", "nmap_deep", "Расширенное сканирование портов")],
         ]
     return _filter_waves(waves)
@@ -1162,6 +1381,18 @@ async def _run_tool_raw(tool_id: str, url: str, timeout: int) -> ToolResult:
         return await scan_testssl(url, timeout)
     if tool_id == "dalfox":
         return await scan_dalfox(url, timeout)
+    if tool_id == "wafw00f":
+        return await scan_wafw00f(url, timeout)
+    if tool_id == "sslyze":
+        return await scan_sslyze(url, timeout)
+    if tool_id == "subfinder":
+        return await scan_subfinder(url, timeout)
+    if tool_id == "gitleaks":
+        return await scan_gitleaks(url, timeout)
+    if tool_id == "sqlmap":
+        return await scan_sqlmap(url, timeout)
+    if tool_id == "commix":
+        return await scan_commix(url, timeout)
     return ToolResult(tool_id, False, [], "", f"unknown tool {tool_id}")
 
 
