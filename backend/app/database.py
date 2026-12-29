@@ -231,6 +231,19 @@ class Database:
             row = await cur.fetchone()
             return dict(row) if row else None
 
+    async def delete_scan(self, scan_id: int) -> bool:
+        async with self._conn() as db:
+            await self._prepare(db)
+            cur = await db.execute("SELECT id FROM scans WHERE id=?", (scan_id,))
+            if not await cur.fetchone():
+                return False
+            await db.execute("DELETE FROM findings WHERE scan_id=?", (scan_id,))
+            await db.execute("DELETE FROM scan_logs WHERE scan_id=?", (scan_id,))
+            await db.execute("DELETE FROM scan_steps WHERE scan_id=?", (scan_id,))
+            await db.execute("DELETE FROM scans WHERE id=?", (scan_id,))
+            await db.commit()
+            return True
+
     async def list_scans(self, limit: int = 50) -> list[dict]:
         async with self._conn() as db:
             await self._prepare(db)

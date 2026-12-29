@@ -13,7 +13,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from sse_starlette.sse import EventSourceResponse
 
-from .config import FRONTEND, settings
+from .config import FRONTEND, REPORTS, settings
 from .database import db
 from .reports import build_html_report, build_pdf_report
 from .security import (
@@ -252,6 +252,27 @@ async def get_scan(scan_id: int, user: str = Depends(require_auth)):
     findings = await db.get_findings(scan_id)
     steps = await db.get_steps(scan_id)
     return {"scan": scan, "findings": findings, "steps": steps}
+
+
+@app.delete("/api/scans/{scan_id}")
+async def delete_scan(scan_id: int, user: str = Depends(require_auth)):
+    scan = await db.get_scan(scan_id)
+    if not scan:
+        raise HTTPException(404, "Не найдено")
+    if scan["status"] in ("queued", "running"):
+        scan_manager.request_cancel(scan_id)
+    ok = await db.delete_scan(scan_id)
+    if not ok:
+        raise HTTPException(404, "Не найдено")
+    for ext in (".html", ".pdf"):
+        pth = REPORTS / f"report-{scan_id}{ext}"
+        try:
+            if pth.exists():
+                pth.unlink()
+        except Exception:
+            pass
+    await db.audit(user, "scan_delete", str(scan_id))
+    return {"ok": True}
 
 
 @app.post("/api/scans/{scan_id}/cancel")

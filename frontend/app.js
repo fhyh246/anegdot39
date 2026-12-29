@@ -155,16 +155,37 @@ async function renderDash() {
 
 function scanItem(s) {
   return `<div class="item" data-id="${s.id}">
-    <div>
+    <div class="item-main">
       <div class="title">${escapeHtml(s.target_url)}</div>
       <div class="sub">${MODE_RU[s.mode] || s.mode} · ${fmtDate(s.started_at)} · #${s.id}</div>
     </div>
-    <span class="badge ${s.status}">${STATUS_RU[s.status] || s.status}</span>
+    <div class="item-actions">
+      <span class="badge ${s.status}">${STATUS_RU[s.status] || s.status}</span>
+      <button type="button" class="btn danger btn-del-scan" title="Удалить" aria-label="Удалить">🗑</button>
+    </div>
   </div>`;
 }
 
 function bindScanOpen(node) {
-  node.addEventListener("click", () => openScan(Number(node.dataset.id)));
+  node.querySelector(".item-main")?.addEventListener("click", () => openScan(Number(node.dataset.id)));
+  node.querySelector(".btn-del-scan")?.addEventListener("click", async (ev) => {
+    ev.stopPropagation();
+    const id = Number(node.dataset.id);
+    if (!confirm(`Удалить скан #${id} из истории?`)) return;
+    try {
+      await api(`/api/scans/${id}`, { method: "DELETE" });
+      if (state.liveScanId === id) {
+        localStorage.removeItem("bbs_live_scan");
+        state.liveScanId = null;
+        state.currentScan = null;
+      }
+      toast(`Скан #${id} удалён`);
+      if (state.tab === "history") renderHistory();
+      else if (state.tab === "dash") renderDash();
+    } catch (ex) {
+      toast(ex.message);
+    }
+  });
 }
 
 async function renderNew(force) {
@@ -489,6 +510,7 @@ async function openScan(id) {
       <div class="row">
         <a class="btn secondary" href="/api/scans/${id}/report.html" target="_blank">HTML</a>
         <a class="btn secondary" href="/api/scans/${id}/report.pdf" target="_blank">PDF</a>
+        <button class="btn danger" id="btn-del-report">Удалить</button>
       </div>
       <div class="cards" style="margin:12px 0">
         <div class="card"><div class="num">${(summary.by_severity||{}).Critical||0}</div><div class="lbl">Critical</div></div>
@@ -498,6 +520,14 @@ async function openScan(id) {
       </div>
       <div>${data.findings.map((f) => findingCard(f)).join("") || "<p class='muted'>Находок нет</p>"}</div>
     `;
+    $("#btn-del-report")?.addEventListener("click", async () => {
+      if (!confirm(`Удалить скан #${id} из истории?`)) return;
+      try {
+        await api(`/api/scans/${id}`, { method: "DELETE" });
+        toast(`Скан #${id} удалён`);
+        setTab("history");
+      } catch (ex) { toast(ex.message); }
+    });
     // auth headers for report links: open via fetch blob for token
     $$("#view-report a.btn").forEach((a) => {
       a.addEventListener("click", async (ev) => {

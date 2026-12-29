@@ -121,3 +121,8 @@ input[type=range] { width:100%; accent-color:var(--accent); }
 .card, .finding, .login-card, .item, .mode { border-radius:16px; }
 .btn { border-radius:14px; }
 .bar { border-radius:999px; overflow:hidden; }
+
+.item { display:flex; align-items:center; justify-content:space-between; gap:10px; }
+.item-main { flex:1; min-width:0; cursor:pointer; }
+.item-actions { display:flex; align-items:center; gap:8px; flex-shrink:0; }
+.btn-del-scan { padding:6px 10px; min-width:auto; }
