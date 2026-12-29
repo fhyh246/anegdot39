@@ -11,3 +11,4 @@ reports/
 .ZAP/
 data/zap-home/
 data/cache/
+data/telegram-*

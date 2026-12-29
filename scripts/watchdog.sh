@@ -13,7 +13,16 @@ log(){ echo "$(date '+%F %T') $*" >> "$LOG"; }
 alive(){ [[ -f "$1" ]] && kill -0 "$(cat "$1" 2>/dev/null)" 2>/dev/null; }
 pub_fail=0
 log "сторож запущен (PID $$)"
+ensure_bot(){ ./scripts/tg-poller-start.sh --watch >> "$LOG" 2>&1 || true; }
 while true; do
+  ensure_bot
+  now=$(date +%s)
+  if [[ -n "${last_tick:-}" ]] && (( now - last_tick > 120 )); then
+    log "машина была на паузе $((now - last_tick)) с — проверяю туннель сразу"
+    url="$(cat logs/public_url.txt 2>/dev/null)"
+    curl -fs -m 15 "$url/api/health" >/dev/null || pub_fail=$((FAILS_TO_RESTART-1))
+  fi
+  last_tick=$now
   # 1) сервер
   if ! curl -fs -m 8 "http://127.0.0.1:${PORT}/api/health" >/dev/null; then
     sleep 5
@@ -33,7 +42,7 @@ while true; do
   fi
   if (( pub_fail >= FAILS_TO_RESTART )); then
     log "перезапуск туннеля"
-    ./scripts/tunnel.sh >> "$LOG" 2>&1
+    BBS_TUNNEL_AUTO=1 ./scripts/tunnel.sh >> "$LOG" 2>&1
     new="$(cat logs/public_url.txt 2>/dev/null)"
     ok=0
     # новой ссылке нужно до пары минут, чтобы заработать снаружи
@@ -51,5 +60,12 @@ while true; do
   fi
   # подрезаем лог
   if [[ $(wc -l < "$LOG") -gt 5000 ]]; then tail -2000 "$LOG" > "$LOG.tmp" && mv "$LOG.tmp" "$LOG"; fi
-  sleep "$INTERVAL"
+  waited=0
+  while (( waited < INTERVAL )); do
+    step=5
+    (( INTERVAL - waited < step )) && step=$((INTERVAL - waited))
+    sleep "$step"
+    waited=$((waited + step))
+    ensure_bot
+  done
 done

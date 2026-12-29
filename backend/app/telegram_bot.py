@@ -1,6 +1,14 @@
 from __future__ import annotations
 
 import asyncio
+import fcntl
+import importlib.util
+import subprocess
+import sys
+import threading
+import time
+from contextlib import asynccontextmanager
+from pathlib import Path
 import hashlib
 import json
 import logging
@@ -21,6 +29,7 @@ log = logging.getLogger("uvicorn.error")
 
 COMMANDS = [
     {"command": "start", "description": "Главное меню"},
+    {"command": "links", "description": "Актуальные ссылки на сканер и пульт"},
     {"command": "status", "description": "Состояние сервера и сканирований"},
     {"command": "last", "description": "Итоги последнего сканирования"},
     {"command": "scans", "description": "Последние пять сканирований"},
@@ -341,8 +350,67 @@ def help_view():
     return "\n".join(lines), keyboard(back())
 
 
+_links_path = Path(__file__).resolve().parents[2] / "scripts" / "tg_links.py"
+_spec = importlib.util.spec_from_file_location("bbs_tg_links", _links_path)
+tg_links = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(tg_links)
+
+
+def standalone_enabled() -> bool:
+    return (Path(db.path).parent / "telegram-standalone").exists()
+
+
+def webhook_mode() -> bool:
+    return (Path(db.path).parent / "telegram-webhook").exists()
+
+
+def external_mode() -> bool:
+    return standalone_enabled() and os.environ.get("BBS_TG_STANDALONE") != "1"
+
+
+@asynccontextmanager
+async def polling_lock():
+    """Один потребитель getUpdates между панелью и отдельным процессом бота."""
+    if not standalone_enabled():
+        yield
+        return
+    f = open(Path(db.path).parent / "telegram-poll.lock", "a")
+    try:
+        while True:
+            try:
+                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                await asyncio.sleep(0.2)
+        yield
+    finally:
+        f.close()
+
+
+def launch_links(update: dict):
+    log_path = tg_links.ROOT / "logs" / "tg-links.log"
+    log_path.parent.mkdir(exist_ok=True)
+    proc = subprocess.Popen(
+        [sys.executable, str(_links_path), "--update", "-"],
+        cwd=str(tg_links.ROOT), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT, start_new_session=True, close_fds=True,
+    )
+
+    def collect():
+        try:
+            out, _ = proc.communicate(json.dumps(update, ensure_ascii=False).encode())
+            if out:
+                with open(log_path, "ab") as f:
+                    f.write(out)
+        except Exception as e:
+            log.warning("Telegram: ошибка отправки ссылок (%s)", type(e).__name__)
+
+    threading.Thread(target=collect, daemon=True).start()
+
+
 class TelegramBot:
     def __init__(self):
+        self.heartbeat = time.time()
         self.task: asyncio.Task | None = None
         self.lock = asyncio.Lock()
         self.token = ""
@@ -368,9 +436,12 @@ class TelegramBot:
                     raise
 
     async def _start_configured(self):
+        if external_mode() or webhook_mode():
+            return
         cfg = await tg_config()
         if cfg["enabled"] and cfg["token"]:
             self.token = cfg["token"]
+            self.heartbeat = time.time()
             self.task = asyncio.create_task(self._run(cfg["token"]), name="telegram-menu")
 
     async def restart(self):
@@ -383,6 +454,13 @@ class TelegramBot:
             await self._stop_worker()
 
     def status(self) -> bool:
+        if external_mode():
+            try:
+                state = json.loads((Path(db.path).parent / "telegram-poller-state.json").read_text())
+                os.kill(int(state["pid"]), 0)
+                return bool(state.get("active") and time.time() - float(state["time"]) < 120)
+            except (OSError, ValueError, KeyError, TypeError):
+                return False
         return bool(self.active and self.task and not self.task.done())
 
     async def _remember_data(self, token: str) -> dict:
@@ -419,15 +497,20 @@ class TelegramBot:
             if running and data.get("start") and self.active:
                 chosen = data["start"]
                 return chosen["id"], chosen.get("name", "")
+            if external_mode():
+                chosen = data.get("start") or data.get("latest")
+                if chosen:
+                    return chosen["id"], chosen.get("name", "")
 
             # Pause polling so only one consumer calls getUpdates.
             await self._stop_worker()
             try:
-                updates = await api(token, "getUpdates", {
+                async with polling_lock():
+                  updates = await api(token, "getUpdates", {
                     "offset": await self.offset(token),
                     "timeout": 0,
                     "allowed_updates": ["message", "callback_query", "channel_post"],
-                })
+                  })
                 for update in updates or []:
                     await self.remember(token, update)
                 # Do not confirm these updates here: the polling bot can process them.
@@ -523,6 +606,15 @@ class TelegramBot:
         if not self._allowed(chat_id, cfg):
             return
         command = command_of(msg.get("text"))
+        link_action = tg_links.action_for(update)
+        raw_text = msg.get("text")
+        is_link_text = isinstance(raw_text, str) and raw_text.strip().replace("\ufe0f", "") == tg_links.BUTTON
+        if (command == "links" or is_link_text) and not link_action:
+            return
+        if link_action == "links":
+            if str(cfg.get("chat_id") or "").strip() == str(tg_links.OWNER):
+                launch_links(update)
+            return
         if not command:
             return
         if command == "start":
@@ -541,7 +633,12 @@ class TelegramBot:
             view = help_view()
         fresh = await tg_config()
         if fresh.get("token") == token and self._allowed(chat_id, fresh):
-            await self._deliver(token, chat_id, view)
+            # /start от владельца также показывает постоянную клавиатуру со ссылками.
+            try:
+                await self._deliver(token, chat_id, view)
+            finally:
+                if link_action == "start":
+                    launch_links(update)
 
     async def _backoff(self, failures: int, error: Exception):
         delay = min(60, 2 ** min(failures, 6))
@@ -557,28 +654,41 @@ class TelegramBot:
         failures = 0
         try:
             while True:
+                self.heartbeat = time.time()
+                if webhook_mode():
+                    return
                 cfg = await tg_config()
                 if not cfg["enabled"] or cfg["token"] != token:
                     return
                 try:
                     if not registered:
+                        info = await api(token, "getWebhookInfo")
+                        if isinstance(info, dict) and info.get("url"):
+                            # Не удаляем вебхук: он может быть установлен намеренно.
+                            self.active = False
+                            log.warning("Telegram: установлен вебхук, опрос приостановлен")
+                            await asyncio.sleep(15)
+                            continue
                         commands = {"commands": COMMANDS}
                         await api(token, "setMyCommands", commands)
                         await api(token, "setMyCommands", {**commands, "language_code": "ru"})
                         registered = True
                         self.active = True
                     offset = await self.offset(token)
-                    updates = await api(token, "getUpdates", {
-                        "offset": offset,
-                        "timeout": 25,
-                        "allowed_updates": ["message", "callback_query", "channel_post"],
-                    })
+                    async with polling_lock():
+                        updates = await api(token, "getUpdates", {
+                            "offset": offset,
+                            "timeout": 25,
+                            "allowed_updates": ["message", "callback_query", "channel_post"],
+                        })
                     self.active = True
                     failures = 0
                 except asyncio.CancelledError:
                     raise
                 except Exception as e:
                     self.active = False
+                    if isinstance(e, TelegramError) and e.code == 409:
+                        registered = False
                     failures += 1
                     await self._backoff(failures, e)
                     continue

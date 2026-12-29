@@ -248,7 +248,7 @@ class TelegramTests(unittest.IsolatedAsyncioTestCase):
         await self.wait_for(lambda: any(m == "sendMessage" for m, _, _ in self.calls))
         commands = [p for m, p, _ in self.calls if m == "setMyCommands"]
         self.assertEqual([c["command"] for c in commands[0]["commands"]],
-                         ["start", "status", "last", "scans", "sites", "monitor", "help"])
+                         ["start", "links", "status", "last", "scans", "sites", "monitor", "help"])
         poll = next(p for m, p, _ in self.calls if m == "getUpdates")
         self.assertEqual(poll["timeout"], 25)
         await self.wait_for(lambda: any(m == "getUpdates" and p["offset"] > self.uid - 1
@@ -321,6 +321,114 @@ class TelegramTests(unittest.IsolatedAsyncioTestCase):
                         self.assertIsNone(self.bot.task)
                 finally:
                     await main.shutdown()
+
+
+
+class LinksTests(unittest.IsolatedAsyncioTestCase):
+    asyncSetUp = TelegramTests.asyncSetUp
+    asyncTearDown = TelegramTests.asyncTearDown
+    message = TelegramTests.message
+    sent = TelegramTests.sent
+
+    async def test_links_dispatch_and_authorization(self):
+        links = tb.tg_links
+        await db.set_setting("tg_chat_id", str(links.OWNER))
+        with patch.object(tb, "launch_links") as launch:
+            for text in ("/links", "/links@testbot", links.BUTTON):
+                await self.bot.handle_update(TOKEN, self.message(text, links.OWNER))
+            self.assertEqual(launch.call_count, 3)
+            for text in ("/links", "/start", links.BUTTON):
+                await self.bot.handle_update(TOKEN, self.message(text, STRANGER))
+            self.assertEqual(launch.call_count, 3)
+            self.assertEqual(self.calls, [])
+
+            await self.bot.handle_update(TOKEN, self.message("/start", links.OWNER))
+            self.assertEqual(launch.call_count, 4)
+            self.assertIn("inline_keyboard", self.sent()[-1][1]["reply_markup"])
+
+            await db.set_setting("tg_chat_id", str(STRANGER))
+            await self.bot.handle_update(TOKEN, self.message("/links", STRANGER))
+            await self.bot.handle_update(TOKEN, self.message(links.BUTTON, STRANGER))
+            await self.bot.handle_update(TOKEN, self.message("/links", links.OWNER))
+            self.assertEqual(launch.call_count, 4)
+
+    async def test_standalone_mode_disables_embedded_polling(self):
+        marker = Path(db.path).parent / "telegram-standalone"
+        marker.touch()
+        try:
+            with patch.dict(os.environ, {"BBS_TG_STANDALONE": ""}):
+                await self.bot.restart()
+                self.assertIsNone(self.bot.task)
+                self.assertFalse(self.bot.status())
+        finally:
+            marker.unlink()
+
+        webhook = Path(db.path).parent / "telegram-webhook"
+        webhook.touch()
+        try:
+            await self.bot.restart()
+            self.assertIsNone(self.bot.task)
+        finally:
+            webhook.unlink()
+
+
+class LinkRecoveryTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.links = tb.tg_links
+        self.services = []
+        for key in ("scanner", "remote"):
+            base = self.root / key
+            (base / "logs").mkdir(parents=True)
+            (base / "data").mkdir()
+            (base / "logs" / "public_url.txt").write_text(f"https://{key}-old.example.test")
+            (base / "logs" / "tunnel.pid").write_text("10")
+            (base / "data" / "key.txt").write_text("remote-key")
+            (base / "data" / "admin_password.txt").write_text("private-admin-password")
+            self.services.append(self.links.Service(key, key, base))
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_failed_tunnel_restarts_and_sends_updated_links(self):
+        links = self.links
+        scanner, remote = self.services
+        messages = []
+        restarted = []
+
+        def restart(service):
+            restarted.append(service.key)
+            (service.root / "logs" / "public_url.txt").write_text(f"https://{service.key}-new.example.test")
+            (service.root / "logs" / "tunnel.pid").write_text("11")
+            return None
+
+        def healthy(service, timeout=7):
+            return not (service.key == "remote" and "old" in service.url())
+
+        with patch.object(links, "ROOT", self.root), \
+             patch.object(links, "services", return_value=self.services), \
+             patch.object(links.Service, "healthy", healthy), \
+             patch.object(links, "start_restart", side_effect=restart), \
+             patch.object(links, "send", side_effect=lambda text, **kw: messages.append(text)):
+            links.run_links()
+        self.assertEqual(restarted, ["remote"])
+        self.assertEqual(len(messages), 2)
+        self.assertIn("работает", messages[0])
+        self.assertIn("не отвечает", messages[0])
+        self.assertIn("https://remote-new.example.test/?k=remote-key", messages[1])
+        self.assertIn(scanner.url(), messages[1])
+        self.assertNotIn("private-admin-password", "\n".join(messages))
+
+    def test_recovery_timeout(self):
+        links = self.links
+        for service in self.services:
+            service.initial_pid = service.pid()
+        with patch.object(links.Service, "healthy", return_value=False), \
+             patch.object(links, "start_restart", return_value=None) as restart:
+            result = links.recover(self.services, wait=0)
+        self.assertEqual(restart.call_count, 2)
+        self.assertTrue(all(not ok for _, ok in result))
 
 
 if __name__ == "__main__":
