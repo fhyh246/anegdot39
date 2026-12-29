@@ -101,14 +101,20 @@ function setTab(tab) {
     report: "view-report",
     server: "view-server",
     settings: "view-settings",
+    power: "view-power",
   };
   const id = map[tab] || "view-dash";
   $(`#${id}`).classList.add("active");
+  // subpages (power) keep "Ещё" highlighted
+  if (tab === "power") {
+    $$("#tabbar .tab").forEach((b) => b.classList.toggle("active", b.dataset.tab === "settings"));
+  }
   if (tab === "dash") renderDash();
   if (tab === "new") renderNew(false);
   if (tab === "history") renderHistory();
   if (tab === "server") renderServer();
   if (tab === "settings") renderSettings();
+  if (tab === "power") renderPower();
 }
 
 async function renderDash() {
@@ -601,16 +607,53 @@ async function renderServer() {
 
 async function renderSettings() {
   const el = $("#view-settings");
-  el.innerHTML = "<h2>Настройки</h2><p class='muted'>Загрузка…</p>";
+  el.innerHTML = `
+    <h2>Ещё</h2>
+    <div class="menu-list">
+      <button type="button" class="menu-card" id="goto-power">
+        <div class="menu-icon">⚙</div>
+        <div>
+          <div class="title">Мощность и инструменты</div>
+          <div class="sub">Сила скана, галочки приложений, обфускация</div>
+        </div>
+        <div class="menu-chev">›</div>
+      </button>
+      <button type="button" class="menu-card" id="goto-allow">
+        <div class="menu-icon">🛡</div>
+        <div>
+          <div class="title">Белый список</div>
+          <div class="sub">Какие сайты можно сканировать</div>
+        </div>
+        <div class="menu-chev">›</div>
+      </button>
+      <button type="button" class="menu-card" id="goto-pass">
+        <div class="menu-icon">🔑</div>
+        <div>
+          <div class="title">Пароль</div>
+          <div class="sub">Сменить пароль входа</div>
+        </div>
+        <div class="menu-chev">›</div>
+      </button>
+    </div>
+    <p class="muted" style="margin-top:18px">Отчёты HTML/PDF — в Истории у каждого скана.</p>
+  `;
+  $("#goto-power").addEventListener("click", () => setTab("power"));
+  $("#goto-allow").addEventListener("click", () => renderAllowPage());
+  $("#goto-pass").addEventListener("click", () => renderPassPage());
+}
+
+async function renderAllowPage() {
+  const el = $("#view-settings");
+  el.innerHTML = `<h2><button type="button" class="btn ghost back-btn" id="back-settings">‹</button> Белый список</h2><p class="muted">Загрузка…</p>`;
+  $("#back-settings")?.addEventListener("click", () => renderSettings());
   try {
     const list = await api("/api/allowlist");
     el.innerHTML = `
-      <h2>Настройки</h2>
-      <h3>Белый список целей</h3>
+      <h2><button type="button" class="btn ghost back-btn" id="back-settings">‹</button> Белый список</h2>
       <p class="muted">Сканировать можно только эти домены (и их поддомены).</p>
       <div class="list" id="allow-list">
         ${list.map((a) => `<div class="item" data-id="${a.id}">
-          <div><div class="title">${escapeHtml(a.host)}</div>
+          <div class="item-main"><div class="title">${escapeHtml(a.host)}</div>
           <div class="sub">${escapeHtml(a.note || "")}</div></div>
           <button class="btn danger btn-del">Удалить</button>
         </div>`).join("") || "<p class='muted'>Список пуст</p>"}
@@ -623,61 +666,109 @@ async function renderSettings() {
       </label>
       <button class="btn primary" id="btn-allow">Добавить</button>
       <p id="allow-err" class="error" hidden></p>
-      <h3 style="margin-top:22px">Сменить пароль</h3>
-      <label>Текущий<input id="pw-cur" type="password"/></label>
-      <label>Новый<input id="pw-new" type="password"/></label>
-      <button class="btn secondary" id="btn-pw">Сохранить пароль</button>
-      <p id="pw-msg" class="muted"></p>
-      <h3 style="margin-top:22px">Мощность сканирования</h3>
-      <p class="muted">Общая нагрузка на цель. Режим (базовый/расширенный/глубокий) по-прежнему выбирает набор инструментов.</p>
-      <label>Сила: <b id="power-val">обычная</b>
-        <input type="range" id="scan-power" min="1" max="3" step="1" value="2"/>
+    `;
+    $("#back-settings").addEventListener("click", () => renderSettings());
+    $("#btn-allow").addEventListener("click", async () => {
+      const err = $("#allow-err");
+      err.hidden = true;
+      try {
+        await api("/api/allowlist", {
+          method: "POST",
+          body: JSON.stringify({
+            host: $("#allow-host").value.trim(),
+            note: $("#allow-note").value.trim(),
+          }),
+        });
+        renderAllowPage();
+      } catch (ex) {
+        err.textContent = ex.message;
+        err.hidden = false;
+      }
+    });
+    $$("#allow-list .btn-del").forEach((btn) => {
+      btn.addEventListener("click", async (ev) => {
+        ev.stopPropagation();
+        const id = btn.closest(".item").dataset.id;
+        await api(`/api/allowlist/${id}`, { method: "DELETE" });
+        renderAllowPage();
+      });
+    });
+  } catch (ex) {
+    el.innerHTML = `<h2><button type="button" class="btn ghost back-btn" id="back-settings">‹</button> Белый список</h2><p class="error">${ex.message}</p>`;
+    $("#back-settings")?.addEventListener("click", () => renderSettings());
+  }
+}
+
+function renderPassPage() {
+  const el = $("#view-settings");
+  el.innerHTML = `
+    <h2><button type="button" class="btn ghost back-btn" id="back-settings">‹</button> Пароль</h2>
+    <label>Текущий<input id="pw-cur" type="password"/></label>
+    <label>Новый<input id="pw-new" type="password"/></label>
+    <button class="btn secondary" id="btn-pw">Сохранить пароль</button>
+    <p id="pw-msg" class="muted"></p>
+  `;
+  $("#back-settings").addEventListener("click", () => renderSettings());
+  $("#btn-pw").addEventListener("click", async () => {
+    try {
+      await api("/api/password", {
+        method: "POST",
+        body: JSON.stringify({
+          current_password: $("#pw-cur").value,
+          new_password: $("#pw-new").value,
+        }),
+      });
+      $("#pw-msg").textContent = "Пароль обновлён";
+    } catch (ex) {
+      $("#pw-msg").textContent = ex.message;
+    }
+  });
+}
+
+async function renderPower() {
+  const el = $("#view-power");
+  el.innerHTML = `<h2><button type="button" class="btn ghost back-btn" id="back-settings2">‹</button> Мощность и инструменты</h2><p class="muted">Загрузка…</p>`;
+  const powerLabel = (n) => ({1:"мягкая",2:"обычная",3:"жёсткая"}[n] || "обычная");
+  const powerHint = (n) => ({
+    1: "Мягкая — меньше запросов, дольше, аккуратнее к сайту.",
+    2: "Обычная — баланс скорости и аккуратности.",
+    3: "Жёсткая — быстрее и плотнее (Nuclei и др.). Не гоняй так на хрупких сайтах.",
+  }[n] || "");
+  try {
+    const st = await api("/api/settings");
+    el.innerHTML = `
+      <h2><button type="button" class="btn ghost back-btn" id="back-settings2">‹</button> Мощность и инструменты</h2>
+      <h3>Мощность сканирования</h3>
+      <p class="muted">Общая нагрузка на цель. Режим на экране Скан по-прежнему выбирает набор шагов.</p>
+      <label>Сила: <b id="power-val">${powerLabel(Number(st.scan_power || 2))}</b>
+        <input type="range" id="scan-power" min="1" max="3" step="1" value="${st.scan_power || 2}"/>
       </label>
-      <p class="muted" id="power-hint">Обычная — баланс скорости и аккуратности.</p>
-      <h3 style="margin-top:22px">Инструменты</h3>
-      <p class="muted">Включай/выключай приложения по отдельности. Выключенные не запускаются ни в одном режиме.</p>
-      <div id="tool-toggles" class="tool-toggles"></div>
-      <h3 style="margin-top:22px">Обфускация трафика</h3>
-      <p class="muted">Мягкая маскировка запросов сканера.</p>
-      <label class="switch-row"><input type="checkbox" id="obf-on"/> Включить обфускацию</label>
-      <label class="switch-row"><input type="checkbox" id="obf-ua"/> Случайный User-Agent</label>
-      <label>Пауза между запросами: <b id="obf-delay-val">0</b> мс
-        <input type="range" id="obf-delay" min="0" max="800" step="50" value="0"/>
+      <p class="muted" id="power-hint">${powerHint(Number(st.scan_power || 2))}</p>
+      <h3 style="margin-top:18px">Инструменты</h3>
+      <p class="muted">Включай/выключай приложения по отдельности.</p>
+      <div id="tool-toggles" class="tool-toggles">
+        ${Object.values(st.tools || {}).map((t) =>
+          `<label class="switch-row"><input type="checkbox" class="tool-en" data-id="${t.id}" ${t.enabled ? "checked" : ""}/> ${escapeHtml(t.label)}</label>`
+        ).join("")}
+      </div>
+      <h3 style="margin-top:18px">Обфускация трафика</h3>
+      <label class="switch-row"><input type="checkbox" id="obf-on" ${st.obfuscation_enabled ? "checked" : ""}/> Включить обфускацию</label>
+      <label class="switch-row"><input type="checkbox" id="obf-ua" ${st.obfuscation_ua ? "checked" : ""}/> Случайный User-Agent</label>
+      <label>Пауза между запросами: <b id="obf-delay-val">${st.obfuscation_delay_ms || 0}</b> мс
+        <input type="range" id="obf-delay" min="0" max="800" step="50" value="${st.obfuscation_delay_ms || 0}"/>
       </label>
-      <h3 style="margin-top:22px">Логи</h3>
+      <h3 style="margin-top:18px">Логи</h3>
       <label>Подробность
         <select id="log-verb">
-          <option value="quiet">Кратко</option>
-          <option value="normal">Обычные</option>
-          <option value="verbose">Подробные</option>
+          <option value="quiet" ${st.log_verbosity==="quiet"?"selected":""}>Кратко</option>
+          <option value="normal" ${st.log_verbosity!=="quiet"&&st.log_verbosity!=="verbose"?"selected":""}>Обычные</option>
+          <option value="verbose" ${st.log_verbosity==="verbose"?"selected":""}>Подробные</option>
         </select>
       </label>
-      <button class="btn primary" id="btn-save-settings" style="margin-top:16px">Сохранить настройки</button>
+      <button class="btn primary" id="btn-save-settings" style="margin-top:16px">Сохранить</button>
       <p id="obf-msg" class="muted"></p>
-      <h3 style="margin-top:22px">Отчёты</h3>
-      <p class="muted">Откройте любой скан в Истории — там HTML и PDF.</p>
     `;
-    const powerLabel = (n) => ({1:"мягкая",2:"обычная",3:"жёсткая"}[n] || "обычная");
-    const powerHint = (n) => ({
-      1: "Мягкая — меньше запросов, дольше, аккуратнее к сайту.",
-      2: "Обычная — баланс скорости и аккуратности.",
-      3: "Жёсткая — быстрее и плотнее (Nuclei и др.). Не гоняй так на хрупких сайтах.",
-    }[n] || "");
-    try {
-      const st = await api("/api/settings");
-      $("#obf-on").checked = !!st.obfuscation_enabled;
-      $("#obf-ua").checked = !!st.obfuscation_ua;
-      $("#obf-delay").value = st.obfuscation_delay_ms || 0;
-      $("#obf-delay-val").textContent = String(st.obfuscation_delay_ms || 0);
-      $("#log-verb").value = st.log_verbosity || "normal";
-      $("#scan-power").value = st.scan_power || 2;
-      $("#power-val").textContent = powerLabel(Number(st.scan_power || 2));
-      $("#power-hint").textContent = powerHint(Number(st.scan_power || 2));
-      const box = $("#tool-toggles");
-      box.innerHTML = Object.values(st.tools || {}).map((t) =>
-        `<label class="switch-row"><input type="checkbox" class="tool-en" data-id="${t.id}" ${t.enabled ? "checked" : ""}/> ${escapeHtml(t.label)}</label>`
-      ).join("");
-    } catch {}
+    $("#back-settings2").addEventListener("click", () => setTab("settings"));
     $("#obf-delay").addEventListener("input", () => {
       $("#obf-delay-val").textContent = $("#obf-delay").value;
     });
@@ -707,47 +798,9 @@ async function renderSettings() {
         $("#obf-msg").textContent = ex.message;
       }
     });
-    $("#btn-allow").addEventListener("click", async () => {
-      const err = $("#allow-err");
-      err.hidden = true;
-      try {
-        await api("/api/allowlist", {
-          method: "POST",
-          body: JSON.stringify({
-            host: $("#allow-host").value.trim(),
-            note: $("#allow-note").value.trim(),
-          }),
-        });
-        renderSettings();
-      } catch (ex) {
-        err.textContent = ex.message;
-        err.hidden = false;
-      }
-    });
-    $$("#allow-list .btn-del").forEach((btn) => {
-      btn.addEventListener("click", async (ev) => {
-        ev.stopPropagation();
-        const id = btn.closest(".item").dataset.id;
-        await api(`/api/allowlist/${id}`, { method: "DELETE" });
-        renderSettings();
-      });
-    });
-    $("#btn-pw").addEventListener("click", async () => {
-      try {
-        await api("/api/password", {
-          method: "POST",
-          body: JSON.stringify({
-            current_password: $("#pw-cur").value,
-            new_password: $("#pw-new").value,
-          }),
-        });
-        $("#pw-msg").textContent = "Пароль обновлён";
-      } catch (ex) {
-        $("#pw-msg").textContent = ex.message;
-      }
-    });
   } catch (ex) {
-    el.innerHTML = `<h2>Настройки</h2><p class="error">${ex.message}</p>`;
+    el.innerHTML = `<h2><button type="button" class="btn ghost back-btn" id="back-settings2">‹</button> Мощность и инструменты</h2><p class="error">${ex.message}</p>`;
+    $("#back-settings2")?.addEventListener("click", () => setTab("settings"));
   }
 }
 

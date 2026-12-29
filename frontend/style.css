@@ -128,3 +128,12 @@ input[type=range] { width:100%; accent-color:var(--accent); }
 .btn-del-scan { padding:6px 10px; min-width:auto; }
 
 .tool-toggles { display:flex; flex-direction:column; gap:4px; margin:8px 0 12px; }
+
+.menu-list { display:flex; flex-direction:column; gap:10px; margin-top:12px; }
+.menu-card { display:flex; align-items:center; gap:12px; text-align:left; width:100%;
+  background:var(--panel); border:1px solid var(--border); border-radius:16px; padding:14px 12px; color:var(--text); cursor:pointer; }
+.menu-card .title { font-weight:600; }
+.menu-icon { font-size:1.4rem; width:36px; text-align:center; }
+.menu-chev { margin-left:auto; color:var(--muted,#94a3b8); font-size:1.4rem; }
+.back-btn { display:inline-flex; align-items:center; justify-content:center; min-width:36px; padding:4px 8px; margin-right:4px; font-size:1.3rem; vertical-align:middle; }
+h2 .back-btn { margin-top:-2px; }
