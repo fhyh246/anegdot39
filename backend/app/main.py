@@ -399,6 +399,21 @@ async def get_finding(finding_id: int, user: str = Depends(require_auth)):
     return enrich_finding(dict(row))
 
 
+@app.get("/api/scans/compare/list")
+async def compare_list(host: str, user: str = Depends(require_auth)):
+    from .scan_diff import list_host_scans
+    return {"host": host, "scans": await list_host_scans(host)}
+
+
+@app.get("/api/scans/{a}/diff/{b}")
+async def scans_diff(a: int, b: int, user: str = Depends(require_auth)):
+    from .scan_diff import DiffError, compare_scans
+    try:
+        return await compare_scans(a, b)
+    except DiffError as e:
+        raise HTTPException(e.status, e.message)
+
+
 @app.get("/api/scores/history")
 async def score_history(host: Optional[str] = None, user: str = Depends(require_auth)):
     points = await db.score_history(host)

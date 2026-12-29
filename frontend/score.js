@@ -260,6 +260,9 @@ async function openSite(host, backScanId = null) {
       (history.slice().reverse().map((s) => scanItem(s, { delete: false })).join("") || '<p class="muted">Пока нет завершённых сканов.</p>') +
       '</div>';
     $$("#site-content .item").forEach(bindScanOpen);
+    if (window.BlackboxDiff) {
+      window.BlackboxDiff.mount($("#site-content > .panel-card"), { host });
+    }
     const detail = $("#chart-detail");
     const show = (i) => {
       const h = history[i];

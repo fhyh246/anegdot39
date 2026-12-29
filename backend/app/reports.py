@@ -72,6 +72,83 @@ def _html_score(scan: dict, findings: list[dict]) -> str:
     )
 
 
+def _html_diff(diff: dict | None) -> str:
+    if not diff:
+        return ""
+    from .scan_diff import delta_text, score_transition
+    delta = diff.get("score_delta")
+    color = "#34d399" if delta and delta > 0 else "#f87171" if delta and delta < 0 else "#9aa7b5"
+    out = [
+        '<section class="diff-export"><h2>Сравнение с предыдущим сканированием '
+        f'#{int(diff["before"]["id"])}</h2>',
+        f'<p>Оценка: <strong style="color:{color}">{html.escape(score_transition(diff))}, '
+        f'{html.escape(delta_text(diff))}</strong></p>',
+        '<p>' + " · ".join(
+            f'{label}: <strong>{len(diff[key])}</strong>'
+            for key, label in (("new", "Новые"), ("fixed", "Исправлены"), ("unchanged", "Без изменений"))
+        ) + '</p>',
+    ]
+    for warning in diff.get("warnings", []):
+        out.append(f'<p class="meta">{html.escape(warning)}</p>')
+    for key, label, accent in (
+        ("new", "Новые", "#f87171"), ("fixed", "Исправлены", "#34d399"),
+        ("unchanged", "Без изменений", "#94a3b8"),
+    ):
+        items = diff[key]
+        if key == "unchanged":
+            continue
+        out.append(f'<h3 style="color:{accent}">{label} ({len(items)})</h3>')
+        if items:
+            out.append("<ul>" + "".join(
+                f'<li>{html.escape(str(f.get("title") or ""))} '
+                f'<small>({html.escape(SEV_RU.get(f.get("severity"), str(f.get("severity") or "")))}, '
+                f'{html.escape(str(f.get("url") or ""))})</small></li>'
+                for f in items[:100]
+            ) + "</ul>")
+            if len(items) > 100:
+                out.append(f"<p>Показаны первые 100 из {len(items)}.</p>")
+        else:
+            out.append('<p class="meta">Нет</p>')
+    out.append("</section>")
+    return "".join(out)
+
+
+def _pdf_diff(diff: dict | None, h2, body, small) -> list:
+    if not diff:
+        return []
+    from .scan_diff import delta_text, score_transition
+    delta = diff.get("score_delta")
+    color = "#15803d" if delta and delta > 0 else "#b91c1c" if delta and delta < 0 else "#475569"
+    out = [
+        Paragraph(f'Сравнение с предыдущим сканированием №{int(diff["before"]["id"])}', h2),
+        Paragraph(
+            f'Оценка: <font color="{color}"><b>{html.escape(score_transition(diff))}, '
+            f'{html.escape(delta_text(diff))}</b></font>', body),
+        Paragraph(" · ".join(
+            f'{label}: {len(diff[key])}'
+            for key, label in (("new", "Новые"), ("fixed", "Исправлены"), ("unchanged", "Без изменений"))
+        ), body),
+    ]
+    for warning in diff.get("warnings", []):
+        out.append(Paragraph(html.escape(warning), small))
+    for key, label, accent in (("new", "Новые", "#b91c1c"), ("fixed", "Исправлены", "#15803d")):
+        items = diff[key]
+        if not items:
+            continue
+        out.append(Spacer(1, 4))
+        out.append(Paragraph(f'<font color="{accent}"><b>{label} ({len(items)})</b></font>', body))
+        for f in items[:30]:
+            out.append(Paragraph(
+                "• " + html.escape(str(f.get("title") or "")) + " — "
+                + html.escape(SEV_RU.get(f.get("severity"), str(f.get("severity") or ""))),
+                small,
+            ))
+        if len(items) > 30:
+            out.append(Paragraph(f"Показаны первые 30 из {len(items)}.", small))
+    out.append(Spacer(1, 10))
+    return out
+
+
 async def build_html_report(scan_id: int) -> Path:
     scan = await db.get_scan(scan_id)
     findings = await db.get_findings(scan_id)
@@ -115,6 +192,8 @@ async def build_html_report(scan_id: int) -> Path:
         </article>
         """)
 
+    from .scan_diff import diff_with_previous
+    diff_html = _html_diff(await diff_with_previous(scan_id))
     by = summary.get("by_severity") or {}
     doc = f"""<!DOCTYPE html>
 <html lang="ru"><head><meta charset="utf-8"/>
@@ -140,12 +219,13 @@ h1{{font-size:1.4rem;margin:0 0 8px;}}
 pre{{white-space:pre-wrap;word-break:break-word;background:#0b0d10;padding:8px;border-radius:12px;font-size:.8rem;}}
 dt{{color:#9aa7b5;margin-top:8px;font-size:.8rem;}}
 dd{{margin:2px 0 0;}}
-.fix-summary{{border-top:1px solid #222a35;margin-top:12px;padding-top:4px;}}.fix-summary a{{color:#5eead4;}}.fix-summary p{{margin:6px 0;}}.fix-summary ol{{margin:6px 0;padding-left:22px;}}</style></head><body><div class="wrap">
+.fix-summary{{border-top:1px solid #222a35;margin-top:12px;padding-top:4px;}}.fix-summary a{{color:#5eead4;}}.fix-summary p{{margin:6px 0;}}.fix-summary ol{{margin:6px 0;padding-left:22px;}}.diff-export{{background:#12161c;border:1px solid #222a35;border-radius:16px;padding:16px;margin:16px 0;overflow-wrap:anywhere;}}.diff-export h2{{font-size:1.1rem;margin:0;}}</style></head><body><div class="wrap">
 <h1>Отчёт сканирования #{scan_id}</h1>
 <p class="meta">{html.escape(scan['target_url'])} · {MODE_RU.get(scan['mode'], scan['mode'])} · {scan['status']}<br/>
 Critical {by.get('Critical',0)} · High {by.get('High',0)} · Medium {by.get('Medium',0)} · Low {by.get('Low',0)} · Info {by.get('Informational',0)}
 · {summary.get('duration_seconds','—')} с · находок {summary.get('findings', len(findings))}</p>
 {_html_score(scan, findings)}
+{diff_html}
 <div class="stats">
 <span>Critical {by.get('Critical',0)}</span>
 <span>High {by.get('High',0)}</span>
@@ -280,6 +360,8 @@ async def build_pdf_report(scan_id: int) -> Path:
     ]))
     story.append(chips)
     story.append(Spacer(1, 12))
+    from .scan_diff import diff_with_previous
+    story.extend(_pdf_diff(await diff_with_previous(scan_id), h2, body, small))
     story.append(Paragraph("Находки", h2))
 
     if not findings:

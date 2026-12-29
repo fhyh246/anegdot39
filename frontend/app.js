@@ -566,6 +566,9 @@ async function openScan(id) {
       <div>${data.findings.map((f) => findingCard(f)).join("") || "<p class='muted'>Находок нет</p>"}</div>
     `;
     bindReportScore(data);
+    if (window.BlackboxDiff) {
+      window.BlackboxDiff.mount($("#view-report > .row"), { host: scoreHost(s.target_url), scanId: id });
+    }
     $("#btn-del-report")?.addEventListener("click", async () => {
       if (!confirm(`Удалить скан #${id} из истории?`)) return;
       try {

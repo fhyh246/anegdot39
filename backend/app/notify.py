@@ -160,6 +160,18 @@ async def notify_done(scan_id: int, target: str, mode: str, duration: int, by_se
     if not cfg["enabled"] or cfg.get("muted") or not cfg["on_done"]:
         return
     scan = await db.get_scan(scan_id) or {}
+    diff_line = ''
+    if status == 'done':
+        try:
+            from .scan_diff import diff_with_previous, telegram_diff_line
+            diff = await diff_with_previous(scan_id)
+            if diff:
+                diff_line = (
+                    chr(10) + chr(10) + '📊 <b>Сравнение с #' + esc(diff['before']['id']) + '</b>'
+                    + chr(10) + esc(telegram_diff_line(diff))
+                )
+        except Exception:
+            logging.getLogger('uvicorn.error').exception('Не удалось сравнить сканирования для Telegram')
     head = "✅ <b>Сканирование завершено</b>" if status == "done" else "⛔ <b>Сканирование отменено</b>" if status == "canceled" else "⚠️ <b>Ошибка сканирования</b>"
     modes = {"basic": "Базовый", "advanced": "Расширенный", "deep": "Глубокий"}
     try:
@@ -176,4 +188,5 @@ async def notify_done(scan_id: int, target: str, mode: str, duration: int, by_se
         f"🛡 Оценка: {score_text(scan)}\n\n"
         f"<b>Находки</b>\n{severity_counts(by_sev)}"
     )
+    text += diff_line
     await tg_send(cfg["token"], cfg["chat_id"], text, _report_markup(scan_id))
