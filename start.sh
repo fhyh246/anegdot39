@@ -24,3 +24,5 @@ nohup .venv/bin/python -m uvicorn app.main:app \
   > logs/server.log 2>&1 &
 echo $! > logs/server.pid
 echo "Сервер запущен PID $(cat logs/server.pid) на порту ${BBS_PORT:-8787}"
+# сторож сервера и туннеля (если ещё не запущен)
+if [[ "${BBS_NO_WATCHDOG:-0}" != "1" ]]; then ./scripts/watchdog-start.sh || true; fi

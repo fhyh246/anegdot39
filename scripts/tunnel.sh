@@ -16,7 +16,7 @@ if [[ -n "${CLOUDFLARE_TUNNEL_TOKEN:-}" ]]; then
 else
   export HTTPS_PROXY="${HTTPS_PROXY:-http://127.0.0.1:8791}"
 export HTTP_PROXY="${HTTP_PROXY:-http://127.0.0.1:8791}"
-nohup cloudflared tunnel --url "http://127.0.0.1:${PORT}" --no-autoupdate --protocol http2 > logs/tunnel.log 2>&1 &
+setsid nohup cloudflared tunnel --url "http://127.0.0.1:${PORT}" --no-autoupdate --protocol http2 > logs/tunnel.log 2>&1 &
 fi
 echo $! > logs/tunnel.pid
 echo "Туннель PID $(cat logs/tunnel.pid). URL появится в logs/tunnel.log"
