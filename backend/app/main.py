@@ -29,7 +29,7 @@ from .security import (
 from .tasks import scan_manager
 from .tools import TOOL_PATHS, tool_available
 
-app = FastAPI(title="BLACKBOX SCANNER", docs_url=None, redoc_url=None)
+app = FastAPI(title="BLACKBOX SCANNER", docs_url=None, redoc_url=None, openapi_url=None)
 
 
 class LoginIn(BaseModel):
@@ -80,6 +80,16 @@ async def security_headers(request: Request, call_next):
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["Referrer-Policy"] = "no-referrer"
     response.headers["Cache-Control"] = "no-store"
+    response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+    response.headers["Content-Security-Policy"] = (
+        "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; "
+        "script-src 'self'; connect-src 'self'; base-uri 'self'; form-action 'self'; "
+        "frame-ancestors 'none'"
+    )
+    response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
+    # Hide server fingerprint a bit
+    if "server" in response.headers:
+        del response.headers["server"]
     return response
 
 
@@ -389,9 +399,22 @@ async def index():
 
 @app.get("/{path:path}")
 async def spa(path: str):
-    # serve static files from frontend, else index for SPA routes
+    # serve static files from frontend; SPA fallback only for app routes
     candidate = FRONTEND / path
     if candidate.is_file() and candidate.resolve().is_relative_to(FRONTEND.resolve()):
         return FileResponse(candidate)
+    # File-like or sensitive-looking paths must NOT fall back to index.html
+    # (otherwise scanners see false Critical on every SPA).
+    name = path.rsplit("/", 1)[-1].lower()
+    fileish = (
+        "." in name
+        or name in {"admin", "administrator", "debug", "console", "graphql", "graphiql", "actuator", "docs", "redoc", "openapi.json"}
+        or path.startswith((".git", ".env", ".svn", ".hg", ".aws", ".ssh", "actuator", "wp-"))
+        or "/." in f"/{path}"
+    )
+    if fileish:
+        raise HTTPException(404, "Not found")
     index = FRONTEND / "index.html"
+    if not index.exists():
+        raise HTTPException(404, "Not found")
     return FileResponse(index)

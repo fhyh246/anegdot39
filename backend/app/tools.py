@@ -522,62 +522,102 @@ async def scan_sensitive_paths(url: str, timeout: int) -> ToolResult:
     raw_parts = []
     sem = asyncio.Semaphore(10)
 
+    # Baseline: random missing path — if same body as this, treat as SPA/catch-all HTML
+    probe = f"/bbs-no-such-{int(__import__('time').time())}-xyz"
+    base_argv = [
+        TOOL_PATHS["curl"], "-sS", "-D", "-", "-o", "-",
+        "--max-time", "8", "-A", "BLACKBOX-SCANNER/1.0", base + probe,
+    ]
+    _c, base_blob, _e = await run_cmd(base_argv, 12)
+    base_headers, _, base_body = base_blob.partition("\r\n\r\n")
+    if not base_body:
+        base_headers, _, base_body = base_blob.partition("\n\n")
+    spa_fingerprint = (base_body or "")[:400].lower()
+    spa_size = len(base_body or "")
+    spa_is_html = "text/html" in (base_headers or "").lower() or "<html" in spa_fingerprint
+
     async def check(path: str):
         async with sem:
             target = base + path
             argv = [
-                TOOL_PATHS["curl"], "-sS", "-o", "/dev/null", "-w", "%{http_code} %{size_download}",
+                TOOL_PATHS["curl"], "-sS", "-D", "-", "-o", "-",
                 "--max-time", "8", "-A", "BLACKBOX-SCANNER/1.0", target,
             ]
-            code, out, err = await run_cmd(argv, 12)
-            raw_parts.append(f"{path} -> {out.strip()} ({code})")
-            parts = out.strip().split()
-            if len(parts) >= 1 and parts[0] in ("200", "401", "403"):
-                http_code = parts[0]
-                size = parts[1] if len(parts) > 1 else "?"
-                # robots/sitemap are informational only
-                if path in ("/robots.txt", "/sitemap.xml"):
-                    if http_code == "200":
-                        findings.append({
-                            "title": f"Доступен {path}",
-                            "severity": "Informational",
-                            "description": f"HTTP {http_code}, размер {size}",
-                            "url": target,
-                            "evidence": out.strip(),
-                            "impact": "Может раскрывать структуру сайта.",
-                            "remediation": "Проверьте содержимое на чувствительные пути.",
-                            "tool": "paths",
-                            "status": "confirmed",
-                        })
+            code, blob, err = await run_cmd(argv, 12)
+            headers, sep, body = blob.partition("\r\n\r\n")
+            if not sep:
+                headers, sep, body = blob.partition("\n\n")
+            # first status line
+            status_line = (headers or blob).splitlines()[0] if (headers or blob) else ""
+            http_code = ""
+            for part in status_line.split():
+                if part.isdigit() and len(part) == 3:
+                    http_code = part
+                    break
+            size = str(len(body or ""))
+            ctype = ""
+            for hl in (headers or "").splitlines():
+                if hl.lower().startswith("content-type:"):
+                    ctype = hl.split(":", 1)[1].strip().lower()
+                    break
+            raw_parts.append(f"{path} -> {http_code} {size} {ctype} ({code})")
+            if http_code not in ("200", "401", "403"):
+                return
+            body_l = (body or "")[:800].lower()
+            # SPA / catch-all: same HTML shell as missing path → not a real file
+            if http_code == "200" and spa_is_html and (
+                (spa_size and abs(len(body or "") - spa_size) < 80 and "text/html" in ctype)
+                or ("bbs-build" in body_l and "blackbox" in body_l)
+                or (ctype.startswith("text/html") and path not in ("/robots.txt", "/sitemap.xml", "/admin", "/administrator", "/wp-admin/", "/wp-login.php", "/graphql", "/graphiql", "/swagger-ui.html", "/swagger-ui/")
+                    and ("<!doctype html" in body_l or "<html" in body_l)
+                    and abs(len(body or "") - spa_size) < max(120, spa_size // 10 if spa_size else 120))
+            ):
+                # still allow real HTML admin panels that differ markedly from baseline
+                if abs(len(body or "") - spa_size) < max(120, spa_size // 10 if spa_size else 120) or "bbs-build" in body_l:
                     return
-                crit = ("/.env", "/.env.local", "/.env.production", "/.git/HEAD", "/.git/config",
-                        "/.aws/credentials", "/id_rsa", "/.ssh/id_rsa", "/backup.sql", "/dump.sql",
-                        "/database.sql", "/wp-config.php", "/actuator/env")
-                sev = "Critical" if path in crit else "High"
+            # robots/sitemap are informational only
+            if path in ("/robots.txt", "/sitemap.xml"):
                 if http_code == "200":
                     findings.append({
-                        "title": f"Доступен чувствительный путь {path}",
-                        "severity": sev,
-                        "description": f"Сервер ответил HTTP {http_code} на {path} (size={size}).",
+                        "title": f"Доступен {path}",
+                        "severity": "Informational",
+                        "description": f"HTTP {http_code}, размер {size}, type={ctype or '?'}",
                         "url": target,
-                        "evidence": out.strip(),
-                        "impact": "Возможна утечка исходников, секретов или бэкапов.",
-                        "remediation": "Немедленно закройте доступ; ротируйте секреты если файл читался.",
+                        "evidence": (body or "")[:400] or status_line,
+                        "impact": "Может раскрывать структуру сайта.",
+                        "remediation": "Проверьте содержимое на чувствительные пути.",
                         "tool": "paths",
-                        "status": "confirmed" if path != "/actuator/health" else "potential",
+                        "status": "confirmed",
                     })
-                elif http_code in ("401", "403") and path in ("/.git/HEAD", "/.env", "/server-status"):
-                    findings.append({
-                        "title": f"Путь {path} существует (HTTP {http_code})",
-                        "severity": "Medium",
-                        "description": "Ресурс есть, но закрыт авторизацией/запретом.",
-                        "url": target,
-                        "evidence": out.strip(),
-                        "impact": "Подтверждает наличие чувствительного ресурса.",
-                        "remediation": "Удалите ресурс с публичного сервера.",
-                        "tool": "paths",
-                        "status": "potential",
-                    })
+                return
+            crit = ("/.env", "/.env.local", "/.env.production", "/.git/HEAD", "/.git/config",
+                    "/.aws/credentials", "/id_rsa", "/.ssh/id_rsa", "/backup.sql", "/dump.sql",
+                    "/database.sql", "/wp-config.php", "/actuator/env")
+            sev = "Critical" if path in crit else "High"
+            if http_code == "200":
+                findings.append({
+                    "title": f"Доступен чувствительный путь {path}",
+                    "severity": sev,
+                    "description": f"Сервер ответил HTTP {http_code} на {path} (size={size}, type={ctype or '?'}).",
+                    "url": target,
+                    "evidence": ((body or "")[:500] or status_line),
+                    "impact": "Возможна утечка исходников, секретов или бэкапов.",
+                    "remediation": "Немедленно закройте доступ; ротируйте секреты если файл читался.",
+                    "tool": "paths",
+                    "status": "confirmed" if path != "/actuator/health" else "potential",
+                })
+            elif http_code in ("401", "403") and path in ("/.git/HEAD", "/.env", "/server-status"):
+                findings.append({
+                    "title": f"Путь {path} существует (HTTP {http_code})",
+                    "severity": "Medium",
+                    "description": "Ресурс есть, но закрыт авторизацией/запретом.",
+                    "url": target,
+                    "evidence": status_line,
+                    "impact": "Подтверждает наличие чувствительного ресурса.",
+                    "remediation": "Удалите ресурс с публичного сервера.",
+                    "tool": "paths",
+                    "status": "potential",
+                })
 
     await asyncio.gather(*(check(p) for p in paths))
     return ToolResult("paths", True, findings, "\n".join(raw_parts))
@@ -914,17 +954,30 @@ async def scan_ffuf(url: str, timeout: int) -> ToolResult:
             results = data.get("results") or []
         except json.JSONDecodeError:
             results = []
+    # Detect SPA catch-all: many 200s with the same body length
+    lengths = [int(r.get("length") or 0) for r in results if r.get("status") in (200, 201, 204)]
+    spa_len = None
+    if lengths:
+        from collections import Counter
+        common_len, common_n = Counter(lengths).most_common(1)[0]
+        if common_n >= 5:
+            spa_len = common_len
+
     interesting = []
     for r in results:
         status = r.get("status")
         path = r.get("input", {}).get("FUZZ") or r.get("url") or ""
         full = r.get("url") or (base_url(url).rstrip("/") + "/" + str(path).lstrip("/"))
-        length = r.get("length") or 0
-        if status in (401, 403) or re.search(
-            r"(admin|login|api|backup|config|\.git|\.env|phpinfo|swagger|graphql|debug|console|wp-)",
+        length = int(r.get("length") or 0)
+        juicy = bool(re.search(
+            r"(admin|login|api|backup|config|\.git|\.env|phpinfo|swagger|graphql|debug|console|wp-|actuator)",
             str(path),
             re.I,
-        ):
+        ))
+        # Skip SPA shell lookalikes (same size as catch-all HTML)
+        if spa_len is not None and status in (200, 201, 204) and abs(length - spa_len) < 40 and not juicy:
+            continue
+        if status in (401, 403) or juicy:
             interesting.append((status, full, length, path))
         elif status in (200, 201, 204) and length and length > 0:
             interesting.append((status, full, length, path))
