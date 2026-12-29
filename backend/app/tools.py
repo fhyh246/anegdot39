@@ -14,6 +14,7 @@ import contextvars
 
 # live finding sink: set per scan step by the task manager; tools call it as soon as a finding appears
 LIVE_SINK: contextvars.ContextVar = contextvars.ContextVar("LIVE_SINK", default=None)
+SCAN_OPTS: contextvars.ContextVar = contextvars.ContextVar("SCAN_OPTS", default=None)
 
 
 async def emit_live(finding: dict) -> None:
@@ -80,6 +81,26 @@ async def run_cmd(
     run_env = os.environ.copy()
     if env:
         run_env.update(env)
+    opts = SCAN_OPTS.get() or {}
+    argv = list(argv)
+    # soft traffic obfuscation: rotate UA / delay (safe defaults)
+    ua = opts.get("user_agent")
+    if ua and argv:
+        binname = Path(argv[0]).name.lower()
+        if binname == "curl" and "-A" not in argv and "--user-agent" not in argv:
+            argv = [argv[0], "-A", ua] + argv[1:]
+        elif binname == "httpx" and "-H" not in argv:
+            argv = argv + ["-H", f"User-Agent: {ua}"]
+        elif binname == "nuclei" and "-H" not in argv:
+            argv = argv + ["-H", f"User-Agent: {ua}"]
+        elif binname == "katana" and "-H" not in argv:
+            argv = argv + ["-H", f"User-Agent: {ua}"]
+        elif binname == "ffuf" and "-H" not in argv:
+            argv = argv + ["-H", f"User-Agent: {ua}"]
+        run_env["HTTP_USER_AGENT"] = ua
+    delay_ms = int(opts.get("delay_ms") or 0)
+    if delay_ms > 0:
+        await asyncio.sleep(min(delay_ms, 5000) / 1000.0)
     try:
         proc = await asyncio.create_subprocess_exec(
             *argv,

@@ -4,7 +4,10 @@ const state = {
   tab: "dash",
   mode: "basic",
   currentScan: null,
+  liveScanId: Number(localStorage.getItem("bbs_live_scan") || 0) || null,
   es: null,
+  logTool: "all",
+  logBuckets: {},
 };
 
 const $ = (sel, el = document) => el.querySelector(sel);
@@ -102,7 +105,7 @@ function setTab(tab) {
   const id = map[tab] || "view-dash";
   $(`#${id}`).classList.add("active");
   if (tab === "dash") renderDash();
-  if (tab === "new") renderNew();
+  if (tab === "new") renderNew(false);
   if (tab === "history") renderHistory();
   if (tab === "server") renderServer();
   if (tab === "settings") renderSettings();
@@ -150,11 +153,30 @@ function bindScanOpen(node) {
   node.addEventListener("click", () => openScan(Number(node.dataset.id)));
 }
 
-function renderNew() {
+function renderNew(force) {
   const el = $("#view-new");
-  if (state.currentScan && ["queued", "running"].includes(state.currentScan.status)) {
-    renderLive(el, state.currentScan.id);
+  const liveId = (state.currentScan && ["queued", "running"].includes(state.currentScan.status))
+    ? state.currentScan.id
+    : state.liveScanId;
+  if (liveId && !force) {
+    // keep existing live DOM if same scan already mounted
+    if ($("#live-bar") && state.es && state.liveScanId === liveId) {
+      return;
+    }
+    renderLive(el, liveId);
     return;
+  }
+  // try restore from server active list
+  if (!force && !liveId) {
+    api("/api/dashboard").then((d) => {
+      const a = (d.active || []).find((x) => ["queued", "running"].includes(x.status));
+      if (a) {
+        state.currentScan = a;
+        state.liveScanId = a.id;
+        localStorage.setItem("bbs_live_scan", String(a.id));
+        renderLive(el, a.id);
+      }
+    }).catch(() => {});
   }
   el.innerHTML = `
     <h2>Новое сканирование</h2>
@@ -179,6 +201,12 @@ function renderNew() {
     });
   });
   $("#btn-start").addEventListener("click", startScan);
+  api("/api/dashboard").then((d) => {
+    const avg = d.avg_duration || {};
+    if (avg.basic || avg.advanced || avg.deep) {
+      $("#eta-hint").textContent = `Оценка: базовый ≈ ${fmtSec(avg.basic || 120)}, расширенный ≈ ${fmtSec(avg.advanced || 400)}, глубокий ≈ ${fmtSec(avg.deep || 1800)}`;
+    }
+  }).catch(() => {});
 }
 
 function modeCard(id, title, desc) {
@@ -196,6 +224,8 @@ async function startScan() {
       body: JSON.stringify({ url, mode: state.mode }),
     });
     state.currentScan = { id: data.id, status: "queued" };
+    state.liveScanId = data.id;
+    localStorage.setItem("bbs_live_scan", String(data.id));
     renderLive($("#view-new"), data.id);
   } catch (ex) {
     err.textContent = ex.message;
@@ -232,10 +262,18 @@ function renderLive(el, scanId) {
     <div id="live-findings"></div>
     <h3>Этапы</h3>
     <ul class="steps" id="live-steps"></ul>
-    <details class="log-wrap"><summary>Живой лог</summary><div class="log" id="live-log"></div></details>
+    <h3>Живые логи</h3>
+    <div class="tool-tabs" id="log-tools"></div>
+    <div class="log" id="live-log"></div>
   `;
+  state.liveScanId = scanId;
+  localStorage.setItem("bbs_live_scan", String(scanId));
   state.liveSev = { Critical: 0, High: 0, Medium: 0, Low: 0, Informational: 0 };
   state.liveFilter = null;
+  state.logTool = "all";
+  state.logBuckets = { all: [] };
+  state.seenLogIds = new Set();
+  paintLogTools();
   $$("#live-sev .sev-chip").forEach((b) => b.addEventListener("click", () => {
     state.liveFilter = state.liveFilter === b.dataset.sev ? null : b.dataset.sev;
     $$("#live-sev .sev-chip").forEach((x) => x.classList.toggle("on", x.dataset.sev === state.liveFilter));
@@ -289,9 +327,18 @@ function attachSSE(scanId) {
           <div class="muted">${STATUS_RU[st.status] || st.status} · ${escapeHtml(st.tool)}</div></div>
         </li>`).join("");
     }
-    if (data.logs && data.logs.length && logEl()) {
-      logEl().textContent += data.logs.map((l) => `${fmtTime(l.ts)}  ${l.message}`).join("\n") + "\n";
-      logEl().scrollTop = logEl().scrollHeight;
+    if (data.logs && data.logs.length) {
+      for (const l of data.logs) {
+        if (state.seenLogIds.has(l.id)) continue;
+        state.seenLogIds.add(l.id);
+        const tool = guessLogTool(l.message);
+        if (!state.logBuckets[tool]) state.logBuckets[tool] = [];
+        const line = `${fmtTime(l.ts)}  ${l.message}`;
+        state.logBuckets.all.push(line);
+        state.logBuckets[tool].push(line);
+      }
+      paintLogTools();
+      paintLogView();
     }
     if (data.findings && data.findings.length) {
       const box = $("#live-findings");
@@ -323,10 +370,66 @@ function attachSSE(scanId) {
     if (["done", "error", "canceled"].includes(s.status)) {
       $("#btn-cancel").hidden = true;
       $("#btn-open-report").hidden = false;
+      localStorage.removeItem("bbs_live_scan");
+      if (state.liveScanId === s.id) state.liveScanId = null;
     }
   });
   es.addEventListener("done", () => { es.close(); state.es = null; });
   es.onerror = () => {};
+}
+
+const TOOL_META = {
+  all: { icon: "📋", name: "Все" },
+  headers: { icon: "🛡", name: "headers" },
+  httpx: { icon: "🌐", name: "httpx" },
+  nmap: { icon: "🔌", name: "nmap" },
+  paths: { icon: "📁", name: "paths" },
+  cors: { icon: "🔀", name: "cors" },
+  whatweb: { icon: "🧬", name: "whatweb" },
+  nuclei: { icon: "☢", name: "nuclei" },
+  nuclei_basic: { icon: "☢", name: "nuclei" },
+  nuclei_deep: { icon: "☢", name: "nuclei" },
+  katana: { icon: "🕷", name: "katana" },
+  ffuf: { icon: "🔎", name: "ffuf" },
+  testssl: { icon: "🔐", name: "testssl" },
+  zap: { icon: "⚡", name: "ZAP" },
+  nikto: { icon: "🛠", name: "nikto" },
+  dalfox: { icon: "💥", name: "dalfox" },
+  system: { icon: "⚙", name: "система" },
+};
+
+function guessLogTool(msg) {
+  const m = String(msg || "");
+  const keys = Object.keys(TOOL_META).filter((k) => k !== "all" && k !== "system");
+  for (const k of keys) {
+    if (m.includes(k) || m.toLowerCase().includes(k.replace("_", " "))) return k.startsWith("nuclei") ? "nuclei" : k;
+  }
+  if (m.includes("Волна") || m.includes("Параллель") || m.includes("Старт") || m.includes("Готово") || m.includes("отмен")) return "system";
+  return "system";
+}
+
+function paintLogTools() {
+  const box = $("#log-tools");
+  if (!box) return;
+  const keys = ["all", ...Object.keys(state.logBuckets).filter((k) => k !== "all").sort()];
+  box.innerHTML = keys.map((k) => {
+    const meta = TOOL_META[k] || { icon: "•", name: k };
+    const n = (state.logBuckets[k] || []).length;
+    return `<button type="button" class="tool-tab ${state.logTool === k ? "on" : ""}" data-tool="${k}">${meta.icon} ${meta.name}<span class="muted"> ${n}</span></button>`;
+  }).join("");
+  $$("#log-tools .tool-tab").forEach((b) => b.addEventListener("click", () => {
+    state.logTool = b.dataset.tool;
+    paintLogTools();
+    paintLogView();
+  }));
+}
+
+function paintLogView() {
+  const logEl = $("#live-log");
+  if (!logEl) return;
+  const lines = state.logBuckets[state.logTool] || state.logBuckets.all || [];
+  logEl.textContent = lines.join("\n") + (lines.length ? "\n" : "");
+  logEl.scrollTop = logEl.scrollHeight;
 }
 
 function estimateElapsed(s) {
@@ -480,9 +583,53 @@ async function renderSettings() {
       <label>Новый<input id="pw-new" type="password"/></label>
       <button class="btn secondary" id="btn-pw">Сохранить пароль</button>
       <p id="pw-msg" class="muted"></p>
+      <h3 style="margin-top:22px">Обфускация трафика</h3>
+      <p class="muted">Мягкая маскировка запросов сканера. Не обходит защиту цели и не ломает whitelist.</p>
+      <label class="switch-row"><input type="checkbox" id="obf-on"/> Включить обфускацию</label>
+      <label class="switch-row"><input type="checkbox" id="obf-ua"/> Случайный User-Agent</label>
+      <label>Пауза между запросами: <b id="obf-delay-val">0</b> мс
+        <input type="range" id="obf-delay" min="0" max="800" step="50" value="0"/>
+      </label>
+      <button class="btn secondary" id="btn-obf">Сохранить</button>
+      <p id="obf-msg" class="muted"></p>
+      <h3 style="margin-top:22px">Логи</h3>
+      <label>Подробность
+        <select id="log-verb">
+          <option value="quiet">Кратко</option>
+          <option value="normal">Обычные</option>
+          <option value="verbose">Подробные</option>
+        </select>
+      </label>
       <h3 style="margin-top:22px">Отчёты</h3>
-      <p class="muted">Откройте любой скан в Истории — там HTML и PDF.</p>
+      <p class="muted">Откройте любой скан в Истории — там HTML и PDF. Кириллица в PDF уже с нормальным шрифтом.</p>
     `;
+    try {
+      const st = await api("/api/settings");
+      $("#obf-on").checked = !!st.obfuscation_enabled;
+      $("#obf-ua").checked = !!st.obfuscation_ua;
+      $("#obf-delay").value = st.obfuscation_delay_ms || 0;
+      $("#obf-delay-val").textContent = String(st.obfuscation_delay_ms || 0);
+      $("#log-verb").value = st.log_verbosity || "normal";
+    } catch {}
+    $("#obf-delay").addEventListener("input", () => {
+      $("#obf-delay-val").textContent = $("#obf-delay").value;
+    });
+    $("#btn-obf").addEventListener("click", async () => {
+      try {
+        await api("/api/settings", {
+          method: "POST",
+          body: JSON.stringify({
+            obfuscation_enabled: $("#obf-on").checked,
+            obfuscation_ua: $("#obf-ua").checked,
+            obfuscation_delay_ms: Number($("#obf-delay").value),
+            log_verbosity: $("#log-verb").value,
+          }),
+        });
+        $("#obf-msg").textContent = "Сохранено";
+      } catch (ex) {
+        $("#obf-msg").textContent = ex.message;
+      }
+    });
     $("#btn-allow").addEventListener("click", async () => {
       const err = $("#allow-err");
       err.hidden = true;
@@ -556,6 +703,21 @@ function fmtSec(s) {
   try {
     const me = await api("/api/me");
     state.user = me.username;
+    if (state.liveScanId) {
+      try {
+        const data = await api(`/api/scans/${state.liveScanId}`);
+        if (data.scan && ["queued", "running"].includes(data.scan.status)) {
+          state.currentScan = data.scan;
+          state.tab = "new";
+        } else {
+          localStorage.removeItem("bbs_live_scan");
+          state.liveScanId = null;
+        }
+      } catch {
+        localStorage.removeItem("bbs_live_scan");
+        state.liveScanId = null;
+      }
+    }
     showApp();
   } catch {
     showLogin();

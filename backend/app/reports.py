@@ -6,10 +6,21 @@ from io import BytesIO
 from pathlib import Path
 
 from reportlab.lib import colors
+from reportlab.lib.enums import TA_LEFT
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.lib.units import mm
-from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+from reportlab.pdfbase import pdfmetrics
+from reportlab.pdfbase.ttfonts import TTFont
+from reportlab.platypus import (
+    HRFlowable,
+    KeepTogether,
+    Paragraph,
+    SimpleDocTemplate,
+    Spacer,
+    Table,
+    TableStyle,
+)
 
 from .config import REPORTS
 from .database import db
@@ -23,6 +34,27 @@ SEV_RU = {
     "Low": "Низкий",
     "Informational": "Инфо",
 }
+SEV_COLOR = {
+    "Critical": colors.HexColor("#b91c1c"),
+    "High": colors.HexColor("#c2410c"),
+    "Medium": colors.HexColor("#a16207"),
+    "Low": colors.HexColor("#475569"),
+    "Informational": colors.HexColor("#0f766e"),
+}
+
+_FONT = "DejaVu"
+_FONT_B = "DejaVu-Bold"
+_registered = False
+
+
+def _ensure_fonts() -> None:
+    global _registered
+    if _registered:
+        return
+    base = Path("/usr/share/fonts/truetype/dejavu")
+    pdfmetrics.registerFont(TTFont(_FONT, str(base / "DejaVuSans.ttf")))
+    pdfmetrics.registerFont(TTFont(_FONT_B, str(base / "DejaVuSans-Bold.ttf")))
+    _registered = True
 
 
 async def build_html_report(scan_id: int) -> Path:
@@ -66,77 +98,168 @@ body{{margin:0;font-family:-apple-system,system-ui,sans-serif;background:#0b0d10
 .wrap{{max-width:860px;margin:0 auto;padding:20px;}}
 h1{{font-size:1.4rem;margin:0 0 8px;}}
 .meta{{color:#9aa7b5;font-size:.9rem;margin-bottom:20px;}}
-.stats span{{display:inline-block;margin:4px 8px 4px 0;padding:6px 10px;border-radius:8px;background:#151a21;}}
-.finding{{background:#12161c;border:1px solid #222a35;border-radius:12px;padding:14px;margin:12px 0;}}
+.stats span{{display:inline-block;margin:4px 8px 4px 0;padding:6px 10px;border-radius:12px;background:#151a21;}}
+.finding{{background:#12161c;border:1px solid #222a35;border-radius:16px;padding:14px;margin:12px 0;box-shadow:0 8px 24px rgba(0,0,0,.25);}}
 .badge{{background:#0f766e;color:#fff;padding:2px 8px;border-radius:999px;font-size:.75rem;margin-right:6px;}}
 .sev-Critical .badge{{background:#b91c1c;}}
 .sev-High .badge{{background:#c2410c;}}
 .sev-Medium .badge{{background:#a16207;}}
 .sev-Low .badge{{background:#334155;}}
-pre{{white-space:pre-wrap;word-break:break-word;background:#0b0d10;padding:8px;border-radius:8px;font-size:.8rem;}}
+pre{{white-space:pre-wrap;word-break:break-word;background:#0b0d10;padding:8px;border-radius:12px;font-size:.8rem;}}
 dt{{color:#9aa7b5;margin-top:8px;font-size:.8rem;}}
 dd{{margin:2px 0 0;}}
 </style></head><body><div class="wrap">
 <h1>Отчёт сканирования #{scan_id}</h1>
-<div class="meta">
-Цель: {html.escape(scan['target_url'])}<br/>
-Режим: {html.escape(MODE_RU.get(scan['mode'], scan['mode']))}<br/>
-Статус: {html.escape(scan['status'])}<br/>
-Начало: {html.escape(scan.get('started_at') or '')}<br/>
-Конец: {html.escape(scan.get('finished_at') or '')}<br/>
-Длительность: {summary.get('duration_seconds', '—')} с
-</div>
+<p class="meta">{html.escape(scan['target_url'])} · {MODE_RU.get(scan['mode'], scan['mode'])} · {scan['status']}<br/>
+Critical {by.get('Critical',0)} · High {by.get('High',0)} · Medium {by.get('Medium',0)} · Low {by.get('Low',0)} · Info {by.get('Informational',0)}
+· {summary.get('duration_seconds','—')} с · находок {summary.get('findings', len(findings))}</p>
 <div class="stats">
-<span>Всего: {len(findings)}</span>
-<span>Critical: {by.get('Critical',0)}</span>
-<span>High: {by.get('High',0)}</span>
-<span>Medium: {by.get('Medium',0)}</span>
-<span>Low: {by.get('Low',0)}</span>
-<span>Info: {by.get('Informational',0)}</span>
+<span>Critical {by.get('Critical',0)}</span>
+<span>High {by.get('High',0)}</span>
+<span>Medium {by.get('Medium',0)}</span>
+<span>Low {by.get('Low',0)}</span>
+<span>Info {by.get('Informational',0)}</span>
 </div>
-{''.join(rows) if rows else '<p>Находок нет.</p>'}
+{''.join(rows) or '<p>Находок нет</p>'}
 </div></body></html>"""
+    REPORTS.mkdir(parents=True, exist_ok=True)
     path = REPORTS / f"report-{scan_id}.html"
     path.write_text(doc, encoding="utf-8")
     return path
 
 
 async def build_pdf_report(scan_id: int) -> Path:
+    _ensure_fonts()
     scan = await db.get_scan(scan_id)
     findings = await db.get_findings(scan_id)
     if not scan:
         raise ValueError("scan not found")
+    summary = {}
+    try:
+        summary = json.loads(scan.get("summary_json") or "{}")
+    except json.JSONDecodeError:
+        pass
+    by = summary.get("by_severity") or {}
+
     path = REPORTS / f"report-{scan_id}.pdf"
     buf = BytesIO()
-    doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=15 * mm, rightMargin=15 * mm)
+    doc = SimpleDocTemplate(
+        buf,
+        pagesize=A4,
+        leftMargin=14 * mm,
+        rightMargin=14 * mm,
+        topMargin=14 * mm,
+        bottomMargin=14 * mm,
+    )
     styles = getSampleStyleSheet()
-    title = ParagraphStyle("T", parent=styles["Heading1"], fontSize=16, textColor=colors.HexColor("#0f766e"))
-    body = ParagraphStyle("B", parent=styles["BodyText"], fontSize=9, leading=12)
+    title = ParagraphStyle(
+        "T", parent=styles["Heading1"], fontName=_FONT_B, fontSize=18,
+        textColor=colors.HexColor("#0f766e"), spaceAfter=6, leading=22,
+    )
+    meta = ParagraphStyle(
+        "M", parent=styles["BodyText"], fontName=_FONT, fontSize=9,
+        textColor=colors.HexColor("#475569"), leading=13, spaceAfter=3,
+    )
+    h2 = ParagraphStyle(
+        "H2", parent=styles["Heading2"], fontName=_FONT_B, fontSize=12,
+        textColor=colors.HexColor("#0f172a"), spaceBefore=10, spaceAfter=6,
+    )
+    body = ParagraphStyle(
+        "B", parent=styles["BodyText"], fontName=_FONT, fontSize=9, leading=12,
+        textColor=colors.HexColor("#1e293b"),
+    )
+    small = ParagraphStyle(
+        "S", parent=body, fontSize=8, textColor=colors.HexColor("#64748b"), leading=11,
+    )
+
     story = [
-        Paragraph(f"BLACKBOX SCANNER — отчёт #{scan_id}", title),
-        Spacer(1, 6),
-        Paragraph(f"Цель: {html.escape(scan['target_url'])}", body),
-        Paragraph(f"Режим: {MODE_RU.get(scan['mode'], scan['mode'])}", body),
-        Paragraph(f"Статус: {scan['status']}", body),
-        Spacer(1, 10),
+        Paragraph("BLACKBOX SCANNER", title),
+        Paragraph(f"Отчёт сканирования №{scan_id}", h2),
+        Paragraph(f"Цель: {html.escape(scan['target_url'])}", meta),
+        Paragraph(
+            f"Режим: {MODE_RU.get(scan['mode'], scan['mode'])} · Статус: {scan['status']} · "
+            f"Длительность: {summary.get('duration_seconds', '—')} с · Находок: {summary.get('findings', len(findings))}",
+            meta,
+        ),
+        Spacer(1, 4),
+        HRFlowable(width="100%", thickness=1, color=colors.HexColor("#14b8a6"), spaceAfter=8),
     ]
-    data = [["Уровень", "Название", "Инструмент", "Статус"]]
-    for f in findings[:200]:
-        data.append([
-            SEV_RU.get(f["severity"], f["severity"]),
-            (f["title"] or "")[:80],
-            f.get("tool") or "",
-            f.get("status") or "",
-        ])
-    table = Table(data, colWidths=[70, 250, 70, 70])
-    table.setStyle(TableStyle([
-        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#151a21")),
-        ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
-        ("FONTSIZE", (0, 0), (-1, -1), 8),
-        ("GRID", (0, 0), (-1, -1), 0.3, colors.grey),
-        ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#f3f4f6")]),
+
+    # severity chips as a table
+    chip_data = [[
+        f"Critical {by.get('Critical', 0)}",
+        f"High {by.get('High', 0)}",
+        f"Medium {by.get('Medium', 0)}",
+        f"Low {by.get('Low', 0)}",
+        f"Info {by.get('Informational', 0)}",
+    ]]
+    chips = Table(chip_data, colWidths=[90, 80, 90, 70, 80])
+    chips.setStyle(TableStyle([
+        ("FONTNAME", (0, 0), (-1, -1), _FONT_B),
+        ("FONTSIZE", (0, 0), (-1, -1), 9),
+        ("TEXTCOLOR", (0, 0), (0, 0), colors.white),
+        ("TEXTCOLOR", (1, 0), (1, 0), colors.white),
+        ("TEXTCOLOR", (2, 0), (2, 0), colors.white),
+        ("TEXTCOLOR", (3, 0), (3, 0), colors.white),
+        ("TEXTCOLOR", (4, 0), (4, 0), colors.white),
+        ("BACKGROUND", (0, 0), (0, 0), colors.HexColor("#b91c1c")),
+        ("BACKGROUND", (1, 0), (1, 0), colors.HexColor("#c2410c")),
+        ("BACKGROUND", (2, 0), (2, 0), colors.HexColor("#a16207")),
+        ("BACKGROUND", (3, 0), (3, 0), colors.HexColor("#475569")),
+        ("BACKGROUND", (4, 0), (4, 0), colors.HexColor("#0f766e")),
+        ("ALIGN", (0, 0), (-1, -1), "CENTER"),
+        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+        ("TOPPADDING", (0, 0), (-1, -1), 8),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 8),
+        ("LEFTPADDING", (0, 0), (-1, -1), 6),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 6),
+        ("ROUNDEDCORNERS", [6, 6, 6, 6]),
     ]))
-    story.append(table)
-    doc.build(story)
+    story.append(chips)
+    story.append(Spacer(1, 12))
+    story.append(Paragraph("Находки", h2))
+
+    if not findings:
+        story.append(Paragraph("Находок нет.", body))
+    for f in findings[:250]:
+        sev = f.get("severity") or "Informational"
+        head = Paragraph(
+            f'<font color="#0f766e"><b>{html.escape(SEV_RU.get(sev, sev))}</b></font> · '
+            f'{html.escape(f.get("tool") or "")} · {html.escape(f.get("status") or "")}<br/>'
+            f'<b>{html.escape(f.get("title") or "")}</b>',
+            body,
+        )
+        bits = []
+        if f.get("description"):
+            bits.append(Paragraph(html.escape((f["description"] or "")[:800]), small))
+        if f.get("url"):
+            bits.append(Paragraph(f'URL: {html.escape(f["url"])}', small))
+        if f.get("remediation"):
+            bits.append(Paragraph(f'Как исправить: {html.escape((f["remediation"] or "")[:500])}', small))
+        card = Table(
+            [[head], *[[b] for b in bits]],
+            colWidths=[170 * mm],
+        )
+        card.setStyle(TableStyle([
+            ("BOX", (0, 0), (-1, -1), 0.6, colors.HexColor("#cbd5e1")),
+            ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#f8fafc")),
+            ("LEFTPADDING", (0, 0), (-1, -1), 10),
+            ("RIGHTPADDING", (0, 0), (-1, -1), 10),
+            ("TOPPADDING", (0, 0), (-1, -1), 8),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 8),
+            ("LINEBEFORE", (0, 0), (0, -1), 4, SEV_COLOR.get(sev, colors.HexColor("#0f766e"))),
+            ("ROUNDEDCORNERS", [8, 8, 8, 8]),
+        ]))
+        story.append(KeepTogether([card, Spacer(1, 8)]))
+
+    def _footer(canvas, doc_):
+        canvas.saveState()
+        canvas.setFillColor(colors.HexColor("#94a3b8"))
+        canvas.setFont(_FONT, 8)
+        canvas.drawString(14 * mm, 10 * mm, "BLACKBOX SCANNER · только для своих целей")
+        canvas.drawRightString(A4[0] - 14 * mm, 10 * mm, f"стр. {doc_.page}")
+        canvas.restoreState()
+
+    doc.build(story, onFirstPage=_footer, onLaterPages=_footer)
     path.write_bytes(buf.getvalue())
     return path

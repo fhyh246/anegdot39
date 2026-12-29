@@ -334,6 +334,34 @@ class Database:
             )
             return [dict(r) for r in await cur.fetchall()]
 
+
+    async def get_setting(self, key: str, default: str = "") -> str:
+        async with self._conn() as db:
+            await self._prepare(db)
+            cur = await db.execute("SELECT value FROM settings WHERE key=?", (key,))
+            row = await cur.fetchone()
+            return row["value"] if row else default
+
+    async def set_setting(self, key: str, value: str) -> None:
+        async with self._conn() as db:
+            await self._prepare(db)
+            await db.execute(
+                "INSERT INTO settings(key, value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                (key, value),
+            )
+            await db.commit()
+
+    async def get_settings_map(self, keys: list[str]) -> dict:
+        out = {}
+        async with self._conn() as db:
+            await self._prepare(db)
+            for k in keys:
+                cur = await db.execute("SELECT value FROM settings WHERE key=?", (k,))
+                row = await cur.fetchone()
+                if row:
+                    out[k] = row["value"]
+        return out
+
     async def dashboard_stats(self) -> dict:
         async with self._conn() as db:
             await self._prepare(db)

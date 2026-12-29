@@ -7,7 +7,7 @@ from typing import Optional
 
 from .config import settings
 from .database import db
-from .tools import LIVE_SINK, run_tool, steps_for_mode, tool_available, waves_for_mode
+from .tools import LIVE_SINK, SCAN_OPTS, run_tool, steps_for_mode, tool_available, waves_for_mode
 
 
 class ScanManager:
@@ -82,6 +82,26 @@ class ScanManager:
             current_tool_ru=steps[0][2] if steps else "",
         )
         await db.add_log(scan_id, f"Старт сканирования {url} ({mode}), волн: {len(waves)}, шагов: {len(steps)}")
+        # scan options (obfuscation etc.)
+        raw_ua = await db.get_setting("obfuscation_ua", "1")
+        raw_delay = await db.get_setting("obfuscation_delay_ms", "0")
+        raw_on = await db.get_setting("obfuscation_enabled", "0")
+        opts = {"enabled": raw_on == "1", "delay_ms": 0, "user_agent": None}
+        if opts["enabled"]:
+            try:
+                opts["delay_ms"] = max(0, min(2000, int(raw_delay or 0)))
+            except ValueError:
+                opts["delay_ms"] = 0
+            uas = [
+                "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1",
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+                "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/121.0.0.0 Safari/537.36",
+            ]
+            if raw_ua == "1":
+                import random
+                opts["user_agent"] = random.choice(uas)
+            await db.add_log(scan_id, f"Обфускация: UA={'да' if opts['user_agent'] else 'нет'}, пауза {opts['delay_ms']}мс")
+
         await db.audit("system", "scan_start", f"id={scan_id} url={url} mode={mode}")
 
         budgets = {
@@ -132,10 +152,12 @@ class ScanManager:
                         )
 
             _tok = LIVE_SINK.set(_sink)
+            _ot = SCAN_OPTS.set(opts)
             try:
                 step_task = asyncio.create_task(run_tool(tool_id, url, t_out))
             finally:
                 LIVE_SINK.reset(_tok)
+                SCAN_OPTS.reset(_ot)
 
             # track for cancel — last started wins for kill target; also keep set
             self._step_tasks[scan_id] = step_task

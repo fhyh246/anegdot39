@@ -188,6 +188,39 @@ async def del_allowlist(item_id: int, user: str = Depends(require_auth)):
     await db.audit(user, "allowlist_del", str(item_id))
     return {"ok": True}
 
+@app.get("/api/settings")
+async def get_settings(user: str = Depends(require_auth)):
+    keys = [
+        "obfuscation_enabled",
+        "obfuscation_ua",
+        "obfuscation_delay_ms",
+        "log_verbosity",
+    ]
+    raw = await db.get_settings_map(keys)
+    return {
+        "obfuscation_enabled": raw.get("obfuscation_enabled", "0") == "1",
+        "obfuscation_ua": raw.get("obfuscation_ua", "1") == "1",
+        "obfuscation_delay_ms": int(raw.get("obfuscation_delay_ms", "0") or 0),
+        "log_verbosity": raw.get("log_verbosity", "normal"),
+    }
+
+
+@app.post("/api/settings")
+async def save_settings(body: dict, user: str = Depends(require_auth)):
+    if "obfuscation_enabled" in body:
+        await db.set_setting("obfuscation_enabled", "1" if body.get("obfuscation_enabled") else "0")
+    if "obfuscation_ua" in body:
+        await db.set_setting("obfuscation_ua", "1" if body.get("obfuscation_ua") else "0")
+    if "obfuscation_delay_ms" in body:
+        v = max(0, min(2000, int(body.get("obfuscation_delay_ms") or 0)))
+        await db.set_setting("obfuscation_delay_ms", str(v))
+    if "log_verbosity" in body and body["log_verbosity"] in ("quiet", "normal", "verbose"):
+        await db.set_setting("log_verbosity", body["log_verbosity"])
+    await db.audit(user, "settings_update", str(body)[:200])
+    return await get_settings(user)
+
+
+
 
 @app.post("/api/scans")
 async def create_scan(body: ScanIn, user: str = Depends(require_auth)):
@@ -270,7 +303,7 @@ async def scan_events(scan_id: int, request: Request):
             if s and s["status"] in ("done", "error", "canceled"):
                 yield {"event": "done", "data": json.dumps({"status": s["status"]})}
                 break
-            await asyncio.sleep(1.0)
+            await asyncio.sleep(0.4)
 
     return EventSourceResponse(gen())
 

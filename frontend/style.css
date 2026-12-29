@@ -111,3 +111,13 @@ pre.ev { white-space:pre-wrap; word-break:break-all; font-size:.72rem; backgroun
 #toast { position:fixed; left:50%; bottom:90px; transform:translateX(-50%) translateY(20px); opacity:0; transition:.25s; background:#111827; border:1px solid var(--accent); color: var(--text); padding:10px 16px; border-radius:12px; z-index:999; max-width:90vw; pointer-events:none; }
 #toast.show { opacity:1; transform:translateX(-50%); }
 #toast.imp { border-color:#ef4444; }
+
+.tool-tabs { display:flex; flex-wrap:wrap; gap:6px; margin:8px 0; }
+.tool-tab { border:1px solid var(--border); background:rgba(255,255,255,.03); color:var(--text); border-radius:999px; padding:6px 10px; font-size:.75rem; cursor:pointer; }
+.tool-tab.on { border-color:var(--accent); background:rgba(20,184,166,.14); }
+.switch-row { display:flex; align-items:center; gap:10px; margin:10px 0; }
+input[type=range] { width:100%; accent-color:var(--accent); }
+#live-log { min-height:140px; max-height:280px; }
+.card, .finding, .login-card, .item, .mode { border-radius:16px; }
+.btn { border-radius:14px; }
+.bar { border-radius:999px; overflow:hidden; }
