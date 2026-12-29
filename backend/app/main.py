@@ -29,6 +29,7 @@ from .security import (
     verify_password,
 )
 from .tasks import scan_manager
+from .remediation import enrich_finding
 from .cleanup import cleanup_logs, cleanup_loop, get_retention_days, validate_retention
 from .tools import TOOL_PATHS, tool_available
 
@@ -375,12 +376,27 @@ async def get_scan(scan_id: int, user: str = Depends(require_auth)):
     steps = await db.get_steps(scan_id)
     return {
         "scan": scan,
-        "findings": findings,
+        "findings": [enrich_finding(f) for f in findings],
         "steps": steps,
         "score": scan.get("score"),
         "grade": scan.get("grade"),
         "score_details": report_score(scan, findings),
     }
+
+
+@app.get("/api/findings/{finding_id}")
+async def get_finding(finding_id: int, user: str = Depends(require_auth)):
+    async with db._conn() as conn:
+        await db._prepare(conn)
+        cur = await conn.execute(
+            "SELECT f.* FROM findings f JOIN scans s ON s.id=f.scan_id "
+            "WHERE f.id=? AND s.deleted_at IS NULL",
+            (finding_id,),
+        )
+        row = await cur.fetchone()
+    if row is None:
+        raise HTTPException(404, "Находка не найдена")
+    return enrich_finding(dict(row))
 
 
 @app.get("/api/scores/history")
@@ -466,7 +482,7 @@ async def scan_events(scan_id: int, request: Request):
             payload = {
                 "scan": s,
                 "logs": logs,
-                "findings": new_findings,
+                "findings": [enrich_finding(f) for f in new_findings],
                 "findings_total": len(findings),
                 "steps": steps,
             }

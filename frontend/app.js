@@ -62,6 +62,7 @@ function showApp() {
   $("#tabbar").hidden = false;
   setTab(state.tab);
   openReportLink();
+  if (window.BlackboxFix) window.BlackboxFix.openFromLocation();
 }
 
 function logout(callApi = true) {
@@ -602,7 +603,7 @@ function findingCard(f, fresh) {
       <p><small>URL: ${escapeHtml(f.url || "")}</small></p>
       ${f.impact ? `<p><strong>Влияние:</strong> ${escapeHtml(f.impact)}</p>` : ""}
       ${f.evidence ? `<p><strong>Доказательство:</strong></p><pre class="ev">${escapeHtml(f.evidence)}</pre>` : ""}
-      ${f.remediation ? `<p><strong>Как исправить:</strong> ${escapeHtml(f.remediation)}</p>` : ""}
+      ${window.BlackboxFix ? window.BlackboxFix.cardButton(f) : ""}
       ${f.url && /^https?:/.test(f.url) ? `<a class="btn secondary" href="${escapeHtml(f.url)}" target="_blank" rel="noopener noreferrer">Открыть URL</a>` : ""}
     </div>
   </details>`;

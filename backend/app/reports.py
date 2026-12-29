@@ -24,6 +24,7 @@ from reportlab.platypus import (
 
 from .config import REPORTS
 from .database import db
+from .remediation import get_remediation
 from .scoring import GRADE_COLORS, report_score
 
 
@@ -84,6 +85,18 @@ async def build_html_report(scan_id: int) -> Path:
 
     rows = []
     for f in findings:
+        guide = get_remediation(f)
+        links = " · ".join(
+            f'<a href="{html.escape(l["url"], quote=True)}" target="_blank" rel="noopener noreferrer">{html.escape(l["label"])}</a>'
+            for l in guide["links"]
+        )
+        fix_html = (
+            '<div class="fix-summary"><dt>Как исправить</dt><dd>'
+            f'<p>{html.escape(guide["why"])}</p><ol>'
+            + "".join(f"<li>{html.escape(step)}</li>" for step in guide["steps"][:3])
+            + f'</ol><p><strong>Как проверить:</strong></p><pre>{html.escape(guide["verify"])}</pre>'
+            + f'<p>{links}</p></dd></div>'
+        )
         rows.append(f"""
         <article class="finding sev-{html.escape(f['severity'])}">
           <header>
@@ -97,7 +110,7 @@ async def build_html_report(scan_id: int) -> Path:
             <dt>Инструмент</dt><dd>{html.escape(f.get('tool') or '')}</dd>
             <dt>Доказательство</dt><dd><pre>{html.escape((f.get('evidence') or '')[:2000])}</pre></dd>
             <dt>Влияние</dt><dd>{html.escape(f.get('impact') or '')}</dd>
-            <dt>Как исправить</dt><dd>{html.escape(f.get('remediation') or '')}</dd>
+            {fix_html}
           </dl>
         </article>
         """)
@@ -127,7 +140,7 @@ h1{{font-size:1.4rem;margin:0 0 8px;}}
 pre{{white-space:pre-wrap;word-break:break-word;background:#0b0d10;padding:8px;border-radius:12px;font-size:.8rem;}}
 dt{{color:#9aa7b5;margin-top:8px;font-size:.8rem;}}
 dd{{margin:2px 0 0;}}
-</style></head><body><div class="wrap">
+.fix-summary{{border-top:1px solid #222a35;margin-top:12px;padding-top:4px;}}.fix-summary a{{color:#5eead4;}}.fix-summary p{{margin:6px 0;}}.fix-summary ol{{margin:6px 0;padding-left:22px;}}</style></head><body><div class="wrap">
 <h1>Отчёт сканирования #{scan_id}</h1>
 <p class="meta">{html.escape(scan['target_url'])} · {MODE_RU.get(scan['mode'], scan['mode'])} · {scan['status']}<br/>
 Critical {by.get('Critical',0)} · High {by.get('High',0)} · Medium {by.get('Medium',0)} · Low {by.get('Low',0)} · Info {by.get('Informational',0)}
@@ -284,8 +297,20 @@ async def build_pdf_report(scan_id: int) -> Path:
             bits.append(Paragraph(html.escape((f["description"] or "")[:800]), small))
         if f.get("url"):
             bits.append(Paragraph(f'URL: {html.escape(f["url"])}', small))
-        if f.get("remediation"):
-            bits.append(Paragraph(f'Как исправить: {html.escape((f["remediation"] or "")[:500])}', small))
+        guide = get_remediation(f)
+        fix_lines = (
+            f'<b>Как исправить: {html.escape(guide["title"])}</b><br/>'
+            f'{html.escape(guide["why"])}<br/>'
+            + "<br/>".join(f"{i}. {html.escape(step)}" for i, step in enumerate(guide["steps"][:3], 1))
+            + f'<br/><b>Как проверить:</b> {html.escape(guide["verify"])}'
+        )
+        if guide["links"]:
+            first = guide["links"][0]
+            fix_lines += (
+                f'<br/><link href="{html.escape(first["url"], quote=True)}" color="#0f766e">'
+                f'{html.escape(first["label"])}</link>'
+            )
+        bits.append(Paragraph(fix_lines, small))
         card = Table(
             [[head], *[[b] for b in bits]],
             colWidths=[170 * mm],

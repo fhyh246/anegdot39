@@ -138,7 +138,20 @@ async def notify_finding(scan_id: int, target: str, f: dict) -> None:
         f"🛠 {esc(f.get('tool'), 80)}\n"
         f"🛡 Оценка: {score_text(scan)}"
     )
-    await tg_send(cfg["token"], cfg["chat_id"], text, _report_markup(scan_id))
+    markup = _report_markup(scan_id)
+    base = public_url()
+    if base:
+        finding_id = f.get("id")
+        if not finding_id:
+            for saved in await db.get_findings(scan_id):
+                if (saved.get("title") == f.get("title")
+                        and saved.get("url", "") == f.get("url", "")
+                        and saved.get("tool", "") == f.get("tool", "")):
+                    finding_id = saved["id"]
+                    break
+        url = f"{base}/#fix={int(finding_id)}" if finding_id else f"{base}/#report={int(scan_id)}"
+        markup["inline_keyboard"].append([{"text": "Как исправить", "url": url}])
+    await tg_send(cfg["token"], cfg["chat_id"], text, markup)
 
 
 async def notify_done(scan_id: int, target: str, mode: str, duration: int, by_sev: dict, status: str = "done") -> None:
