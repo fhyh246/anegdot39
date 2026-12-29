@@ -266,7 +266,7 @@ async def list_scans(user: str = Depends(require_auth)):
 @app.get("/api/scans/{scan_id}")
 async def get_scan(scan_id: int, user: str = Depends(require_auth)):
     scan = await db.get_scan(scan_id)
-    if not scan:
+    if not scan or scan.get("deleted_at"):
         raise HTTPException(404, "Не найдено")
     findings = await db.get_findings(scan_id)
     steps = await db.get_steps(scan_id)
@@ -283,13 +283,7 @@ async def delete_scan(scan_id: int, user: str = Depends(require_auth)):
     ok = await db.delete_scan(scan_id)
     if not ok:
         raise HTTPException(404, "Не найдено")
-    for ext in (".html", ".pdf"):
-        pth = REPORTS / f"report-{scan_id}{ext}"
-        try:
-            if pth.exists():
-                pth.unlink()
-        except Exception:
-            pass
+    # Soft-delete: leave findings/reports so lifetime stats stay truthful
     await db.audit(user, "scan_delete", str(scan_id))
     return {"ok": True}
 

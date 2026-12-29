@@ -125,15 +125,18 @@ async function renderDash() {
     el.innerHTML = `
       <h2>Дашборд</h2>
       <div class="cards dash-cards">
-        <div class="card rise" style="--i:0"><div class="num">${d.sites_scanned}</div><div class="lbl">Проверок</div></div>
-        <div class="card rise" style="--i:1"><div class="num">${d.findings_total}</div><div class="lbl">Находок</div></div>
+        <div class="card rise" style="--i:0"><div class="num">${d.sites_scanned}</div><div class="lbl">Сканов всего</div></div>
+        <div class="card rise" style="--i:1"><div class="num">${d.findings_total}</div><div class="lbl">Находок всего</div></div>
         <div class="card rise" style="--i:2"><div class="num">${d.critical_high}</div><div class="lbl">Critical / High</div></div>
-        <div class="card rise" style="--i:3"><div class="num">${d.server.active_scans}</div><div class="lbl">Активных</div></div>
+        <div class="card rise" style="--i:3"><div class="num">${d.sites_unique ?? d.server.active_scans}</div><div class="lbl">Сайтов</div></div>
       </div>
+      <p class="muted dash-note">Статистика за всё время — удаление из истории её не сбрасывает.</p>
       <div id="dash-resume"></div>
       <h3 style="margin-top:18px">Сейчас</h3>
       <div class="list" id="dash-active"></div>
-      <h3 style="margin-top:18px">Последние</h3>
+      <h3 style="margin-top:18px">Сайты</h3>
+      <div class="list" id="dash-sites"></div>
+      <h3 style="margin-top:18px">Последние в истории</h3>
       <div class="list" id="dash-recent"></div>
     `;
     const act = $("#dash-active");
@@ -152,8 +155,11 @@ async function renderDash() {
     }
     if (!d.active.length) act.innerHTML = "<p class='muted'>Нет активных сканов</p>";
     else act.innerHTML = d.active.map((s) => scanItem(s, { delete: false })).join("");
+    const sitesEl = $("#dash-sites");
+    const sites = d.sites || [];
+    sitesEl.innerHTML = sites.map((s) => scanItem(s, { delete: false })).join("") || "<p class='muted'>Пока нет сканов</p>";
     $("#dash-recent").innerHTML = d.recent.map((s) => scanItem(s, { delete: false })).join("") || "<p class='muted'>Пока пусто</p>";
-    $$("#dash-active .item, #dash-recent .item").forEach(bindScanOpen);
+    $$("#dash-active .item, #dash-sites .item, #dash-recent .item").forEach(bindScanOpen);
   } catch (ex) {
     el.innerHTML = `<h2>Дашборд</h2><p class="error">${ex.message}</p>`;
   }

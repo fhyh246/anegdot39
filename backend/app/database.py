@@ -100,6 +100,11 @@ CREATE TABLE IF NOT EXISTS scan_stats (
     avg_duration_seconds REAL NOT NULL,
     samples INTEGER NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS lifetime_stats (
+    key TEXT PRIMARY KEY,
+    value INTEGER NOT NULL DEFAULT 0
+);
 """
 
 
@@ -120,6 +125,16 @@ class Database:
         async with self._conn() as db:
             await self._prepare(db)
             await db.executescript(SCHEMA)
+            # soft-delete column for scans (history hide without wiping lifetime stats)
+            cur = await db.execute("PRAGMA table_info(scans)")
+            cols = {r[1] for r in await cur.fetchall()}
+            if "deleted_at" not in cols:
+                await db.execute("ALTER TABLE scans ADD COLUMN deleted_at TEXT")
+            for key in ("scans_done", "findings_total", "critical_high", "sites_unique"):
+                await db.execute(
+                    "INSERT OR IGNORE INTO lifetime_stats(key, value) VALUES(?, 0)",
+                    (key,),
+                )
             await db.commit()
             # seed admin if missing
             cur = await db.execute("SELECT COUNT(*) AS c FROM users")
@@ -232,23 +247,79 @@ class Database:
             return dict(row) if row else None
 
     async def delete_scan(self, scan_id: int) -> bool:
+        """Hide scan from history. Lifetime dashboard stats are kept."""
         async with self._conn() as db:
             await self._prepare(db)
-            cur = await db.execute("SELECT id FROM scans WHERE id=?", (scan_id,))
-            if not await cur.fetchone():
+            cur = await db.execute(
+                "SELECT id, deleted_at FROM scans WHERE id=?", (scan_id,)
+            )
+            row = await cur.fetchone()
+            if not row:
                 return False
-            await db.execute("DELETE FROM findings WHERE scan_id=?", (scan_id,))
-            await db.execute("DELETE FROM scan_logs WHERE scan_id=?", (scan_id,))
-            await db.execute("DELETE FROM scan_steps WHERE scan_id=?", (scan_id,))
-            await db.execute("DELETE FROM scans WHERE id=?", (scan_id,))
+            if row["deleted_at"]:
+                return True
+            await db.execute(
+                "UPDATE scans SET deleted_at=? WHERE id=?",
+                (_now(), scan_id),
+            )
             await db.commit()
             return True
+
+    async def bump_lifetime_on_done(self, scan_id: int) -> None:
+        """Call once when a scan reaches done — increments lifetime counters."""
+        async with self._conn() as db:
+            await self._prepare(db)
+            cur = await db.execute("SELECT status FROM scans WHERE id=?", (scan_id,))
+            row = await cur.fetchone()
+            if not row or row["status"] != "done":
+                return
+            cur = await db.execute(
+                "SELECT COUNT(*) AS c FROM findings WHERE scan_id=?", (scan_id,)
+            )
+            n = (await cur.fetchone())["c"]
+            cur = await db.execute(
+                "SELECT COUNT(*) AS c FROM findings WHERE scan_id=? AND severity IN ('Critical','High')",
+                (scan_id,),
+            )
+            ch = (await cur.fetchone())["c"]
+            cur = await db.execute(
+                "SELECT target_url FROM scans WHERE id=?", (scan_id,)
+            )
+            url = (await cur.fetchone())["target_url"]
+            # unique host bump only if first done scan for this host ever
+            host = (url or "").split("/")[2] if "://" in (url or "") else (url or "")
+            cur = await db.execute(
+                """SELECT COUNT(*) AS c FROM scans
+                   WHERE status='done' AND id!=? AND (
+                     target_url LIKE ? OR target_url LIKE ?
+                   )""",
+                (scan_id, f"%://{host}/%", f"%://{host}"),
+            )
+            prior = (await cur.fetchone())["c"]
+            await db.execute(
+                "UPDATE lifetime_stats SET value = value + 1 WHERE key='scans_done'"
+            )
+            await db.execute(
+                "UPDATE lifetime_stats SET value = value + ? WHERE key='findings_total'",
+                (n,),
+            )
+            await db.execute(
+                "UPDATE lifetime_stats SET value = value + ? WHERE key='critical_high'",
+                (ch,),
+            )
+            if prior == 0:
+                await db.execute(
+                    "UPDATE lifetime_stats SET value = value + 1 WHERE key='sites_unique'"
+                )
+            await db.commit()
 
     async def list_scans(self, limit: int = 50) -> list[dict]:
         async with self._conn() as db:
             await self._prepare(db)
             cur = await db.execute(
-                "SELECT * FROM scans ORDER BY id DESC LIMIT ?", (limit,)
+                """SELECT * FROM scans WHERE deleted_at IS NULL
+                   ORDER BY id DESC LIMIT ?""",
+                (limit,),
             )
             return [dict(r) for r in await cur.fetchall()]
 
@@ -378,28 +449,113 @@ class Database:
     async def dashboard_stats(self) -> dict:
         async with self._conn() as db:
             await self._prepare(db)
-            cur = await db.execute("SELECT COUNT(*) AS c FROM scans WHERE status='done'")
-            sites = (await cur.fetchone())["c"]
-            cur = await db.execute("SELECT COUNT(*) AS c FROM findings")
-            findings = (await cur.fetchone())["c"]
+            # Lifetime counters (survive history deletes)
+            cur = await db.execute("SELECT key, value FROM lifetime_stats")
+            life = {r["key"]: r["value"] for r in await cur.fetchall()}
+            # Backfill once from existing done scans if counters still zero but data exists
+            if life.get("scans_done", 0) == 0:
+                cur = await db.execute(
+                    "SELECT COUNT(*) AS c FROM scans WHERE status='done'"
+                )
+                done_n = (await cur.fetchone())["c"]
+                if done_n:
+                    cur = await db.execute(
+                        """SELECT COUNT(*) AS c FROM findings f
+                           JOIN scans s ON s.id=f.scan_id WHERE s.status='done'"""
+                    )
+                    find_n = (await cur.fetchone())["c"]
+                    cur = await db.execute(
+                        """SELECT COUNT(*) AS c FROM findings f
+                           JOIN scans s ON s.id=f.scan_id
+                           WHERE s.status='done' AND f.severity IN ('Critical','High')"""
+                    )
+                    crit_n = (await cur.fetchone())["c"]
+                    cur = await db.execute(
+                        """SELECT COUNT(DISTINCT lower(
+                             CASE WHEN instr(target_url, '://')>0
+                               THEN substr(target_url, instr(target_url, '://')+3)
+                               ELSE target_url END
+                           )) AS c FROM scans WHERE status='done'"""
+                    )
+                    # simpler unique hosts
+                    cur = await db.execute(
+                        "SELECT target_url FROM scans WHERE status='done'"
+                    )
+                    hosts = set()
+                    for r in await cur.fetchall():
+                        u = r["target_url"] or ""
+                        if "://" in u:
+                            hosts.add(u.split("/")[2].lower())
+                        elif u:
+                            hosts.add(u.lower())
+                    await db.execute(
+                        "UPDATE lifetime_stats SET value=? WHERE key='scans_done'",
+                        (done_n,),
+                    )
+                    await db.execute(
+                        "UPDATE lifetime_stats SET value=? WHERE key='findings_total'",
+                        (find_n,),
+                    )
+                    await db.execute(
+                        "UPDATE lifetime_stats SET value=? WHERE key='critical_high'",
+                        (crit_n,),
+                    )
+                    await db.execute(
+                        "UPDATE lifetime_stats SET value=? WHERE key='sites_unique'",
+                        (len(hosts),),
+                    )
+                    await db.commit()
+                    cur = await db.execute("SELECT key, value FROM lifetime_stats")
+                    life = {r["key"]: r["value"] for r in await cur.fetchall()}
+
+            # Visible history counts (non-deleted)
             cur = await db.execute(
-                "SELECT COUNT(*) AS c FROM findings WHERE severity IN ('Critical','High')"
+                "SELECT COUNT(*) AS c FROM scans WHERE status='done' AND deleted_at IS NULL"
             )
-            critical = (await cur.fetchone())["c"]
+            visible_done = (await cur.fetchone())["c"]
             cur = await db.execute(
-                "SELECT * FROM scans ORDER BY id DESC LIMIT 5"
+                """SELECT COUNT(*) AS c FROM findings f
+                   JOIN scans s ON s.id=f.scan_id
+                   WHERE s.deleted_at IS NULL"""
+            )
+            visible_findings = (await cur.fetchone())["c"]
+
+            cur = await db.execute(
+                """SELECT * FROM scans WHERE deleted_at IS NULL
+                   ORDER BY id DESC LIMIT 8"""
             )
             recent = [dict(r) for r in await cur.fetchall()]
             cur = await db.execute(
-                "SELECT * FROM scans WHERE status IN ('queued','running') ORDER BY id"
+                """SELECT * FROM scans
+                   WHERE status IN ('queued','running') AND deleted_at IS NULL
+                   ORDER BY id"""
             )
             active = [dict(r) for r in await cur.fetchall()]
+
+            # Per-site rollup for dashboard cards
+            cur = await db.execute(
+                """SELECT target_url, mode, status, id, started_at, finished_at, progress
+                   FROM scans WHERE deleted_at IS NULL ORDER BY id DESC"""
+            )
+            by_host: dict = {}
+            for r in await cur.fetchall():
+                d = dict(r)
+                u = d.get("target_url") or ""
+                host = u.split("/")[2].lower() if "://" in u else u.lower()
+                if host and host not in by_host:
+                    by_host[host] = d
+            sites = list(by_host.values())[:12]
+
             return {
-                "sites_scanned": sites,
-                "findings_total": findings,
-                "critical_high": critical,
+                "sites_scanned": life.get("scans_done", 0),
+                "findings_total": life.get("findings_total", 0),
+                "critical_high": life.get("critical_high", 0),
+                "sites_unique": life.get("sites_unique", 0),
+                "history_done": visible_done,
+                "history_findings": visible_findings,
                 "recent": recent,
                 "active": active,
+                "sites": sites,
             }
 
     async def update_avg_duration(self, mode: str, duration: float) -> None:

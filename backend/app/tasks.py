@@ -333,6 +333,7 @@ class ScanManager:
             eta_seconds=0,
         )
         await db.update_avg_duration(mode, duration)
+        await db.bump_lifetime_on_done(scan_id)
         await db.add_log(scan_id, f"Готово за {int(duration)}с, находок: {len(findings)}")
         await db.audit("system", "scan_done", f"id={scan_id} findings={len(findings)}")
 

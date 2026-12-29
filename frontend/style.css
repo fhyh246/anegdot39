@@ -234,3 +234,5 @@ h2 .back-btn { margin-top:-2px; }
 @media (prefers-reduced-motion: reduce) {
   .item.card-soft, .view.active, .dash-cards .card.rise, .bar > i, .chev, .btn, .mode { animation: none !important; transition: none !important; }
 }
+
+.dash-note { margin: 10px 2px 0; font-size: .8rem; }

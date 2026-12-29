@@ -499,17 +499,28 @@ async def scan_sensitive_paths(url: str, timeout: int) -> ToolResult:
     """Check common sensitive paths with curl (no ffuf wordlist blast by default)."""
     base = base_url(url).rstrip("/")
     paths = [
-        "/.git/HEAD", "/.env", "/.env.local", "/.svn/entries",
-        "/backup.zip", "/backup.sql", "/db.sql", "/dump.sql",
-        "/.DS_Store", "/wp-config.php.bak", "/config.php.bak",
-        "/server-status", "/phpinfo.php", "/actuator/health",
-        "/.aws/credentials", "/id_rsa", "/.htaccess",
-        "/api/swagger.json", "/swagger-ui.html", "/openapi.json",
-        "/robots.txt", "/sitemap.xml",
+        "/.git/HEAD", "/.git/config", "/.env", "/.env.local", "/.env.production",
+        "/.svn/entries", "/.hg/store", "/.bzr",
+        "/backup.zip", "/backup.tar.gz", "/backup.sql", "/db.sql", "/dump.sql",
+        "/database.sql", "/site.zip", "/www.zip", "/public.zip",
+        "/.DS_Store", "/wp-config.php", "/wp-config.php.bak", "/wp-config.php.old",
+        "/config.php.bak", "/config.yml", "/config.json", "/settings.py",
+        "/server-status", "/server-info", "/phpinfo.php", "/info.php",
+        "/actuator", "/actuator/health", "/actuator/env", "/actuator/mappings",
+        "/.aws/credentials", "/id_rsa", "/id_rsa.pub", "/.ssh/id_rsa",
+        "/.htaccess", "/.htpasswd", "/web.config",
+        "/api/swagger.json", "/swagger.json", "/swagger-ui.html", "/swagger-ui/",
+        "/openapi.json", "/v2/api-docs", "/v3/api-docs", "/graphql", "/graphiql",
+        "/admin", "/administrator", "/wp-admin/", "/wp-login.php",
+        "/debug", "/console", "/_profiler", "/elmah.axd",
+        "/.well-known/security.txt", "/security.txt",
+        "/robots.txt", "/sitemap.xml", "/crossdomain.xml", "/clientaccesspolicy.xml",
+        "/package.json", "/composer.json", "/.npmrc", "/.dockerignore",
+        "/Dockerfile", "/docker-compose.yml", "/.travis.yml", "/.gitlab-ci.yml",
     ]
     findings = []
     raw_parts = []
-    sem = asyncio.Semaphore(6)
+    sem = asyncio.Semaphore(10)
 
     async def check(path: str):
         async with sem:
@@ -539,7 +550,10 @@ async def scan_sensitive_paths(url: str, timeout: int) -> ToolResult:
                             "status": "confirmed",
                         })
                     return
-                sev = "Critical" if path in ("/.env", "/.git/HEAD", "/.aws/credentials", "/id_rsa", "/backup.sql", "/dump.sql") else "High"
+                crit = ("/.env", "/.env.local", "/.env.production", "/.git/HEAD", "/.git/config",
+                        "/.aws/credentials", "/id_rsa", "/.ssh/id_rsa", "/backup.sql", "/dump.sql",
+                        "/database.sql", "/wp-config.php", "/actuator/env")
+                sev = "Critical" if path in crit else "High"
                 if http_code == "200":
                     findings.append({
                         "title": f"Доступен чувствительный путь {path}",
@@ -639,7 +653,7 @@ async def scan_nuclei(url: str, timeout: int, intensity: str = "basic") -> ToolR
         argv += ["-tags", "cve,misconfig,exposure,xss,sqli,ssrf,rce,lfi,traversal"]
         argv += ["-exclude-tags", "intrusive,dos,fuzz"]
     elif intensity == "advanced":
-        argv += ["-tags", "cve,misconfig,exposure,xss,sqli,ssrf,rce,lfi,traversal,takeover,default-login"]
+        argv += ["-tags", "cve,misconfig,exposure,xss,sqli,ssrf,rce,lfi,traversal,tech,token,default-login,takeover"]
         argv += ["-exclude-tags", "intrusive,dos"]
     else:
         # deep: broad coverage, still skip pure DoS
