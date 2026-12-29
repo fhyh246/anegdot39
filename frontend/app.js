@@ -46,12 +46,22 @@ function showLogin() {
   $("#tabbar").hidden = true;
 }
 
+function openReportLink() {
+  const match = /^#report=([0-9]+)$/.exec(window.location.hash);
+  if (!match || !state.user) return false;
+  history.replaceState(null, "", window.location.pathname + window.location.search);
+  openScan(Number(match[1]));
+  return true;
+}
+window.addEventListener("hashchange", openReportLink);
+
 function showApp() {
   $("#view-login").classList.remove("active");
   $("#topbar").hidden = false;
   $("#main").hidden = false;
   $("#tabbar").hidden = false;
   setTab(state.tab);
+  openReportLink();
 }
 
 function logout(callApi = true) {
@@ -703,6 +713,7 @@ async function renderTgPage() {
   el.innerHTML = `
     <div class="page-head"><button type="button" class="btn ghost back-btn" id="back-settings">‹</button><div><h2>Telegram</h2><p class="muted page-sub">Уведомления о находках</p></div></div>
     <div class="panel-card">
+      <p id="tg-menu-status" style="margin-top:0"><b>Меню бота: ${c.menu_active ? "активно" : "выключено"}</b></p>
       <ol class="muted tg-steps">
         <li>В Telegram откройте <b>@BotFather</b> → <code>/newbot</code> → скопируйте токен.</li>
         <li>Вставьте токен ниже и сохраните.</li>
@@ -723,6 +734,8 @@ async function renderTgPage() {
     <div class="panel-card" style="margin-top:12px">
       <div class="tool-row"><span class="tool-name">Уведомления включены</span>
         <label class="toggle"><input type="checkbox" id="tg-en" ${c.enabled ? "checked" : ""}/><span class="toggle-ui"></span></label></div>
+      <div class="tool-row"><span class="tool-name">Отключить оповещения (меню бота работает)</span>
+        <label class="toggle"><input type="checkbox" id="tg-muted" ${c.muted ? "checked" : ""}/><span class="toggle-ui"></span></label></div>
       <div class="tool-row"><span class="tool-name">Итог по окончании скана</span>
         <label class="toggle"><input type="checkbox" id="tg-done" ${c.on_done ? "checked" : ""}/><span class="toggle-ui"></span></label></div>
       <label class="field-block">Какие находки слать сразу
@@ -732,7 +745,37 @@ async function renderTgPage() {
     </div>
     <p id="tg-msg" class="muted save-msg"></p>`;
   const msg = (t) => { $("#tg-msg").textContent = t; };
-  const save = async (patch) => { try { await api("/api/telegram", { method: "POST", body: JSON.stringify(patch) }); msg("Сохранено"); } catch (ex) { msg(ex.message); } };
+  const refreshTgStatus = async () => {
+    const el = $("#tg-menu-status");
+    if (!el) return;
+    try {
+      const cfg = await api("/api/telegram");
+      if (el.isConnected) {
+        el.querySelector("b").textContent = "Меню бота: " + (cfg.menu_active ? "активно" : "выключено");
+        const muted = $("#tg-muted");
+        if (muted) muted.checked = !!cfg.muted;
+      }
+    } catch (ex) { /* сохраняем последнее состояние */ }
+  };
+  if (window.__tgStatusTimer) clearTimeout(window.__tgStatusTimer);
+  const pollTgStatus = async () => {
+    const el = $("#tg-menu-status");
+    if (!el || !el.isConnected || !$("#view-settings").classList.contains("active")) return;
+    window.__tgStatusTimer = setTimeout(async () => {
+      const current = $("#tg-menu-status");
+      if (current !== el || !el.isConnected || !$("#view-settings").classList.contains("active")) return;
+      await refreshTgStatus();
+      pollTgStatus();
+    }, 30000);
+  };
+  pollTgStatus();
+  const save = async (patch) => {
+    try {
+      await api("/api/telegram", { method: "POST", body: JSON.stringify(patch) });
+      msg("Сохранено");
+      setTimeout(refreshTgStatus, 1200);
+    } catch (ex) { msg(ex.message); }
+  };
   $("#back-settings").addEventListener("click", () => renderSettings());
   $("#tg-save-token").addEventListener("click", async () => {
     const v = $("#tg-token").value.trim();
@@ -752,6 +795,7 @@ async function renderTgPage() {
     try { await api("/api/telegram/test", { method: "POST" }); msg("Тест отправлен — проверьте Telegram"); } catch (ex) { msg(ex.message); }
   });
   $("#tg-en").addEventListener("change", (e) => save({ enabled: e.target.checked }));
+  $("#tg-muted").addEventListener("change", (e) => save({ muted: e.target.checked }));
   $("#tg-done").addEventListener("change", (e) => save({ on_done: e.target.checked }));
   $("#tg-sev").addEventListener("change", (e) => save({ min_sev: e.target.value }));
 }

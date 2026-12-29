@@ -109,10 +109,14 @@ async def startup():
         else:
             await scan_manager.enqueue(s_["id"])
     app.state.cleanup_task = asyncio.create_task(cleanup_loop())
+    from .telegram_bot import bot
+    await bot.restart()
 
 
 @app.on_event("shutdown")
 async def shutdown():
+    from .telegram_bot import bot
+    await bot.stop()
     task = getattr(app.state, "cleanup_task", None)
     if task:
         task.cancel()
@@ -279,11 +283,14 @@ async def cleanup_now(user: str = Depends(require_auth)):
 @app.get("/api/telegram")
 async def tg_get(user: str = Depends(require_auth)):
     from .notify import tg_config
+    from .telegram_bot import bot
     c = await tg_config()
     tok = c["token"]
     return {
         "enabled": c["enabled"], "chat_id": c["chat_id"], "min_sev": c["min_sev"],
         "on_done": c["on_done"], "has_token": bool(tok),
+        "muted": c["muted"],
+        "menu_active": bool(c["enabled"] and tok and bot.status()),
         "token_hint": (tok[:6] + "…" + tok[-4:]) if len(tok) > 12 else "",
     }
 
@@ -299,11 +306,15 @@ async def tg_save(body: dict, user: str = Depends(require_auth)):
         await db.set_setting("tg_chat_id", str(body.get("chat_id") or "").strip())
     if "enabled" in body:
         await db.set_setting("tg_enabled", "1" if body.get("enabled") else "0")
+    if "muted" in body:
+        await db.set_setting("tg_muted", "1" if body.get("muted") else "0")
     if "on_done" in body:
         await db.set_setting("tg_on_done", "1" if body.get("on_done") else "0")
     if body.get("min_sev") in ("Critical", "High", "Medium", "Low", "Informational"):
         await db.set_setting("tg_min_sev", body["min_sev"])
     await db.audit(user, "telegram_update", "")
+    from .telegram_bot import bot
+    await bot.restart()
     return await tg_get(user)
 
 
@@ -318,6 +329,8 @@ async def tg_detect(user: str = Depends(require_auth)):
     except Exception as e:
         raise HTTPException(400, str(e))
     await db.set_setting("tg_chat_id", chat_id)
+    from .telegram_bot import bot
+    await bot.restart()
     return {"chat_id": chat_id, "name": name}
 
 
