@@ -248,7 +248,7 @@ class TelegramTests(unittest.IsolatedAsyncioTestCase):
         await self.wait_for(lambda: any(m == "sendMessage" for m, _, _ in self.calls))
         commands = [p for m, p, _ in self.calls if m == "setMyCommands"]
         self.assertEqual([c["command"] for c in commands[0]["commands"]],
-                         ["start", "status", "last", "scans", "sites", "help"])
+                         ["start", "status", "last", "scans", "sites", "monitor", "help"])
         poll = next(p for m, p, _ in self.calls if m == "getUpdates")
         self.assertEqual(poll["timeout"], 25)
         await self.wait_for(lambda: any(m == "getUpdates" and p["offset"] > self.uid - 1

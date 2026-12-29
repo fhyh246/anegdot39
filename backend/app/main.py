@@ -110,12 +110,14 @@ async def startup():
         else:
             await scan_manager.enqueue(s_["id"])
     app.state.cleanup_task = asyncio.create_task(cleanup_loop())
+    monitor_module.monitor.start()
     from .telegram_bot import bot
     await bot.restart()
 
 
 @app.on_event("shutdown")
 async def shutdown():
+    await monitor_module.monitor.stop()
     from .telegram_bot import bot
     await bot.stop()
     task = getattr(app.state, "cleanup_task", None)
@@ -205,6 +207,9 @@ async def add_allowlist(body: AllowIn, user: str = Depends(require_auth)):
         item = await db.add_allowlist(host, body.note)
     except Exception as e:
         raise HTTPException(400, f"Не удалось добавить: {e}")
+    await monitor_module.init()
+    await monitor_module.ensure_host(item["host"])
+    await monitor_module.execute("UPDATE monitor_hosts SET enabled=1,next_check=NULL WHERE host=?", (item["host"],))
     await db.audit(user, "allowlist_add", host)
     return item
 
@@ -565,6 +570,82 @@ async def pwa_offline():
 @app.get("/favicon.ico")
 async def favicon():
     return FileResponse(FRONTEND / "icons" / "icon-192.png", media_type="image/png")
+
+
+
+from . import monitor as monitor_module
+
+
+class MonitorSettingsIn(BaseModel):
+    interval_hours: int
+
+
+class MonitorHostIn(BaseModel):
+    host: str
+    enabled: bool
+
+
+class MonitorCheckIn(BaseModel):
+    host: Optional[str] = None
+
+
+@app.get("/api/monitor")
+async def monitor_overview(host: Optional[str] = None, user: str = Depends(require_auth)):
+    try:
+        return await monitor_module.overview(host)
+    except monitor_module.MonitorError as e:
+        raise HTTPException(e.status, e.message)
+
+
+@app.post("/api/monitor/settings")
+async def monitor_settings(body: MonitorSettingsIn, user: str = Depends(require_auth)):
+    try:
+        result = await monitor_module.set_interval(body.interval_hours)
+    except monitor_module.MonitorError as e:
+        raise HTTPException(e.status, e.message)
+    await db.audit(user, "monitor_settings", str(body.interval_hours))
+    return result
+
+
+@app.post("/api/monitor/host")
+async def monitor_host(body: MonitorHostIn, user: str = Depends(require_auth)):
+    try:
+        result = await monitor_module.set_enabled(body.host, body.enabled)
+    except monitor_module.MonitorError as e:
+        raise HTTPException(e.status, e.message)
+    await db.audit(user, "monitor_host", f"{body.host} enabled={body.enabled}")
+    return result
+
+
+@app.post("/api/monitor/check")
+async def monitor_check(body: MonitorCheckIn, user: str = Depends(require_auth)):
+    await monitor_module.init()
+    allowed = await monitor_module.allowlist()
+    if body.host is not None:
+        if body.host not in allowed:
+            raise HTTPException(400, "Хост не в белом списке")
+        hosts = [body.host]
+    else:
+        hosts = allowed
+    ready, skipped = [], []
+    for host in hosts:
+        row = await monitor_module.ensure_host(host)
+        if not row["enabled"]:
+            if body.host is not None:
+                raise HTTPException(400, "Слежка за этим хостом отключена")
+            continue
+        if await monitor_module.scan_running(host):
+            skipped.append(host)
+            if monitor_module.monitor.current != host:
+                await monitor_module.execute(
+                    "UPDATE monitor_hosts SET status='skipped',message=?,next_check=COALESCE(next_check,?) WHERE host=?",
+                    ("Пропущено: выполняется полное сканирование этого сайта",
+                     time.time() + monitor_module.RETRY_SKIPPED, host),
+                )
+            continue
+        ready.append(host)
+    queued = await monitor_module.monitor.enqueue(ready, manual=True)
+    return {"queued": queued, "skipped": skipped}
 
 
 # static frontend

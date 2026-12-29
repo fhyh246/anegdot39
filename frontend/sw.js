@@ -1,10 +1,11 @@
-const VERSION = "20";
+const VERSION = "21";
 const CACHE = "bbs-static-v" + VERSION;
 const STATIC = [
   "/assets/style.css?v=" + VERSION,
   "/assets/score.js?v=" + VERSION,
   "/assets/remediation.js?v=" + VERSION,
   "/assets/diff.js?v=" + VERSION,
+  "/assets/monitor.js?v=" + VERSION,
   "/assets/app.js?v=" + VERSION,
   "/assets/pwa.js?v=" + VERSION,
   "/assets/manifest.webmanifest",

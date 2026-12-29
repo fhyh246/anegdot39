@@ -62,6 +62,7 @@ function showApp() {
   $("#tabbar").hidden = false;
   setTab(state.tab);
   openReportLink();
+  if (window.BlackboxMonitor) window.BlackboxMonitor.openFromLocation();
   if (window.BlackboxFix) window.BlackboxFix.openFromLocation();
 }
 
@@ -102,6 +103,7 @@ $$("#tabbar .tab").forEach((btn) => {
 });
 
 function setTab(tab) {
+  if (window.BlackboxMonitor && tab !== "monitor") window.BlackboxMonitor.leave();
   state.tab = tab;
   $$("#tabbar .tab").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
   $$("#main .view").forEach((v) => v.classList.remove("active"));
@@ -114,6 +116,7 @@ function setTab(tab) {
     settings: "view-settings",
     power: "view-power",
     site: "view-site",
+    monitor: "view-monitor",
   };
   const id = map[tab] || "view-dash";
   $(`#${id}`).classList.add("active");
@@ -130,6 +133,10 @@ function setTab(tab) {
   if (tab === "server") renderServer();
   if (tab === "settings") renderSettings();
   if (tab === "power") renderPower();
+  if (tab === "monitor") {
+    $$("#tabbar .tab").forEach((b) => b.classList.toggle("active", b.dataset.tab === "settings"));
+    if (window.BlackboxMonitor) window.BlackboxMonitor.render();
+  }
 }
 
 async function renderDash() {
@@ -176,6 +183,7 @@ async function renderDash() {
     $$("#dash-sites .site-card").forEach(bindSiteCard);
     $("#dash-recent").innerHTML = d.recent.map((s) => scanItem(s, { delete: false })).join("") || "<p class='muted'>Пока пусто</p>";
     $$("#dash-active .item, #dash-recent .item").forEach(bindScanOpen);
+    if (window.BlackboxMonitor) window.BlackboxMonitor.addDashboardLink(el);
     el.dataset.ready = "1";
   } catch (ex) {
     el.innerHTML = `<h2>Дашборд</h2><p class="error">${ex.message}</p>`;
@@ -662,6 +670,12 @@ async function renderSettings() {
         </div>
         <div class="menu-chev">›</div>
       </button>
+      <button type="button" class="menu-card" id="goto-monitor">
+        <div class="menu-icon tint-teal">🔔</div>
+        <div class="menu-text"><div class="title">Слежка</div>
+        <div class="sub">Автоматические проверки изменений сайтов</div></div>
+        <div class="menu-chev">›</div>
+      </button>
       <button type="button" class="menu-card" id="goto-allow">
         <div class="menu-icon tint-blue">🛡</div>
         <div class="menu-text">
@@ -705,6 +719,7 @@ async function renderSettings() {
   `;
   $("#goto-power").addEventListener("click", () => setTab("power"));
   $("#goto-allow").addEventListener("click", () => renderAllowPage());
+  $("#goto-monitor").addEventListener("click", () => setTab("monitor"));
   $("#goto-pass").addEventListener("click", () => renderPassPage());
   $("#goto-tg").addEventListener("click", () => renderTgPage());
 }

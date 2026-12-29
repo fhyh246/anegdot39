@@ -498,3 +498,37 @@ body.fix-sheet-open { overflow: hidden; }
 .diff-finding-head { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
 .diff-empty { font-size:.85rem; margin-bottom:0; }
 @media(max-width:480px) { .diff-pickers { grid-template-columns:1fr; } }
+
+/* Change monitoring */
+.mon-head,.mon-host-head,.mon-name,.mon-actions { display:flex; align-items:center; gap:10px; }
+.mon-head,.mon-host-head { justify-content:space-between; flex-wrap:wrap; }
+.mon-head { margin:10px 0 16px; }
+.mon-head h2,.mon-settings label { margin:0; }
+.mon-settings { margin-bottom:14px; display:flex; align-items:center; justify-content:space-between; }
+.mon-settings label { display:flex; width:100%; align-items:center; justify-content:space-between; gap:12px; }
+#view-monitor select { background:#0b0d10; border:1px solid var(--border); border-radius:10px; padding:9px 10px; max-width:100%; }
+.mon-host { margin-bottom:12px; overflow-wrap:anywhere; }
+.mon-name { min-width:0; }
+.mon-name h3 { margin:0; overflow-wrap:anywhere; }
+.mon-dot { display:inline-block; flex:0 0 10px; width:10px; height:10px; border-radius:50%; background:#94a3b8; }
+.mon-dot.ok { background:#34d399; box-shadow:0 0 8px rgba(52,211,153,.45); }
+.mon-dot.down,.mon-dot.error { background:#f87171; }
+.mon-dot.skipped { background:#fbbf24; }
+.mon-dot.disabled,.mon-dot.unknown { background:#64748b; }
+.mon-toggle { display:flex; align-items:center; gap:7px; font-size:.9rem; cursor:pointer; }
+.mon-toggle input { width:18px; height:18px; accent-color:#2dd4bf; }
+.mon-host-head { margin-bottom:10px; }
+.mon-message { color:#fbbf24; margin-top:8px; }
+.mon-last { margin-top:10px; }
+.mon-actions { margin-top:12px; }
+.mon-snapshot { margin-top:12px; border-top:1px solid var(--border); padding-top:10px; }
+.mon-snapshot summary { cursor:pointer; }
+.mon-snapshot dt { color:#9aa7b5; margin-top:10px; font-size:.82rem; }
+.mon-snapshot dd { margin:3px 0 0; overflow-wrap:anywhere; }
+.mon-history { margin-top:18px; }
+.mon-timeline { list-style:none; padding:0 0 0 14px; margin:0; border-left:2px solid var(--border); }
+.mon-timeline li { padding:0 0 16px; overflow-wrap:anywhere; }
+.mon-notification { font-size:.8rem; margin-top:4px; }
+.mon-low { display:inline-block; margin-left:6px; color:#fbbf24; font-size:.78rem; }
+.mon-dash-link { margin:4px 0 12px; }
+@media(max-width:480px) { .mon-head .btn { width:100%; } }

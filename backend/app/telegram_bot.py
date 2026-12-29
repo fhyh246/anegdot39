@@ -25,6 +25,7 @@ COMMANDS = [
     {"command": "last", "description": "Итоги последнего сканирования"},
     {"command": "scans", "description": "Последние пять сканирований"},
     {"command": "sites", "description": "Сайты и их оценки"},
+    {"command": "monitor", "description": "Последние изменения на сайтах"},
     {"command": "help", "description": "Список команд"},
 ]
 STATUS = {
@@ -117,6 +118,7 @@ async def main_menu():
          {"text": "🕐 Последний скан", "callback_data": "bb:last"}],
         [{"text": "📋 Сканы", "callback_data": "bb:scans"},
          {"text": "🌐 Сайты", "callback_data": "bb:sites"}],
+        [{"text": "🔔 Слежка", "callback_data": "bb:monitor"}],
         [{"text": "🔔 Уведомления: выкл" if muted else "🔔 Уведомления: вкл",
           "callback_data": "bb:mute"}],
     ]
@@ -302,6 +304,35 @@ async def sites_view():
     return "\n".join(lines).rstrip(), keyboard(back())
 
 
+async def monitor_view():
+    from . import monitor
+    data = await monitor.overview()
+    enabled = sum(1 for h in data["hosts"] if h["enabled"])
+    down = sum(1 for h in data["hosts"] if h["enabled"] and h["status"] == "down")
+    lines = [
+        "<b>🔔 Слежка</b>", "",
+        "Отслеживается сайтов: <b>" + str(enabled) + "</b> · интервал: <b>" + str(data["interval_hours"]) + " ч</b>",
+    ]
+    if down:
+        lines.append("🔴 Недоступно сайтов: <b>" + str(down) + "</b>")
+    lines += ["", "<b>Последние изменения</b>", ""]
+    changes = data["changes"][:10]
+    if not changes:
+        lines.append("Изменений пока нет.")
+    size = sum(len(line) for line in lines)
+    for c in changes:
+        block = (
+            "<b>" + esc(c["host"], 100) + "</b> — " + esc(c["message"], 220) + chr(10)
+            + "🕐 " + date_text(c["created_at"])
+            + (" · низкая достоверность" if c["confidence"] == "low" else "")
+        )
+        if size + len(block) > 3500:
+            break
+        lines += [block, ""]
+        size += len(block) + 2
+    return chr(10).join(lines).rstrip(), keyboard(monitor.panel_button(), back())
+
+
 def help_view():
     lines = ["<b>ℹ️ Команды бота</b>", ""]
     for c in COMMANDS:
@@ -471,6 +502,8 @@ class TelegramBot:
                 view = await scans_view()
             elif action == "sites":
                 view = await sites_view()
+            elif action == "monitor":
+                view = await monitor_view()
             elif action == "help":
                 view = help_view()
             else:
@@ -500,6 +533,8 @@ class TelegramBot:
             view = await last_view()
         elif command == "scans":
             view = await scans_view()
+        elif command == "monitor":
+            view = await monitor_view()
         elif command == "sites":
             view = await sites_view()
         else:
